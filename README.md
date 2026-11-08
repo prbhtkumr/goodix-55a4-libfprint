@@ -13,7 +13,7 @@ build harness at `fe27b4812d60b4709d3dfb2b72f1e1f2704ede18`, which in turn
 builds TheWeirdDev's libfprint fork (`55b4-experimental`) at `d1ca62a`, home
 of the Goodix TLS driver family and the SIGFM matcher. On top of that base,
 [`patches/libfprint-55a4-local-fixes.patch`](patches/libfprint-55a4-local-fixes.patch)
-carries the fixes in this repository (11 files, +1189/-164). This is a
+carries the fixes in this repository (11 files, +1203/-167). This is a
 community project extending upstream libfprint Goodix TLS support, informed by
 USB protocol analysis and hardware observation for Linux interoperability.
 

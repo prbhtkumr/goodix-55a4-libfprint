@@ -1963,10 +1963,35 @@ index cf1f7df..3df0357 100644
    return TRUE;
  }
 diff --git a/libfprint/fpi-print.c b/libfprint/fpi-print.c
-index 4620cc6..8abdf68 100644
+index 4620cc6..943d847 100644
 --- a/libfprint/fpi-print.c
 +++ b/libfprint/fpi-print.c
-@@ -188,6 +188,13 @@ fpi_print_add_from_image (FpPrint *print,
+@@ -27,6 +27,14 @@
+ #include "fpi-compat.h"
+ #include "fpi-device.h"
+ 
++/* GDestroyNotify takes a gpointer; wrap the C++-prototyped
++ * sigfm_free_info() so the print array's free func has a matching type. */
++static void
++sigfm_info_free_cb (gpointer info)
++{
++  sigfm_free_info (info);
++}
++
+ /**
+  * SECTION: fpi-print
+  * @title: Internal FpPrint
+@@ -79,8 +87,7 @@ void fpi_print_set_type(FpPrint *print, FpiPrintType type) {
+   if (print->type == FPI_PRINT_NBIS || print->type == FPI_PRINT_SIGFM) {
+     g_assert_null(print->prints);
+     print->prints = g_ptr_array_new_with_free_func(
+-        print->type == FPI_PRINT_NBIS ? g_free
+-                                      : (void (*)(void *))(sigfm_free_info));
++        print->type == FPI_PRINT_NBIS ? g_free : sigfm_info_free_cb);
+   }
+   g_object_notify(G_OBJECT(print), "fpi-type");
+ }
+@@ -188,6 +195,13 @@ fpi_print_add_from_image (FpPrint *print,
      {
        SigfmImgInfo * info = fp_image_get_sigfm_info (image);
        g_ptr_array_add (print->prints, info);
@@ -1996,7 +2021,7 @@ index 3f8c649..71adc1c 100644
    { .vid = 0x27c6, .pid = 0x5e0a },
    { .vid = 0x27c6, .pid = 0x581a },
 diff --git a/libfprint/sigfm/binary.hpp b/libfprint/sigfm/binary.hpp
-index da9c740..04fd157 100644
+index da9c740..403d0b8 100644
 --- a/libfprint/sigfm/binary.hpp
 +++ b/libfprint/sigfm/binary.hpp
 @@ -111,6 +111,11 @@ public:
@@ -2021,7 +2046,7 @@ index da9c740..04fd157 100644
          std::copy(store_.begin(), store_.end(), raw);
          return raw;
      }
-@@ -142,9 +150,30 @@ struct deserializer<cv::Mat> : public std::true_type {
+@@ -142,9 +150,35 @@ struct deserializer<cv::Mat> : public std::true_type {
      {
          int rows, cols, type;
          in >> type >> rows >> cols;
@@ -2038,9 +2063,14 @@ index da9c740..04fd157 100644
 +        const std::size_t elem =
 +            static_cast<std::size_t>(CV_ELEM_SIZE1(depth)) *
 +            static_cast<std::size_t>(cn);
-+        if (rows < 0 || cols < 0 || elem == 0 ||
-+            static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols) >
-+                in.size() / elem) {
++        if (rows < 0 || cols < 0 || elem == 0) {
++            throw std::runtime_error{"cv::Mat dims exceed stream size"};
++        }
++        // Divide rather than multiply: rows * cols can wrap on 32-bit
++        // size_t and let an attacker-sized Mat through this check.
++        const std::size_t rows_u = static_cast<std::size_t>(rows);
++        const std::size_t cols_u = static_cast<std::size_t>(cols);
++        if (cols_u != 0 && rows_u > in.size() / elem / cols_u) {
 +            throw std::runtime_error{"cv::Mat dims exceed stream size"};
 +        }
          cv::Mat m;
@@ -2053,7 +2083,7 @@ index da9c740..04fd157 100644
          return m;
      }
  };
-@@ -202,6 +231,12 @@ struct deserializer<std::vector<T>> : public std::true_type {
+@@ -202,6 +236,12 @@ struct deserializer<std::vector<T>> : public std::true_type {
      {
          std::size_t size;
          in >> size;
@@ -2067,7 +2097,7 @@ index da9c740..04fd157 100644
          vs.reserve(size);
          for (std::size_t n = 0; n != size; ++n) {
 diff --git a/libfprint/sigfm/sigfm.cpp b/libfprint/sigfm/sigfm.cpp
-index a5e1cdc..f5618be 100644
+index a5e1cdc..655fa40 100644
 --- a/libfprint/sigfm/sigfm.cpp
 +++ b/libfprint/sigfm/sigfm.cpp
 @@ -27,6 +27,7 @@
@@ -2078,18 +2108,19 @@ index a5e1cdc..f5618be 100644
  #include <cstdio>
  #include <filesystem>
  #include <fstream>
-@@ -62,6 +63,10 @@ namespace {
+@@ -61,7 +62,10 @@ struct deserializer<SigfmImgInfo> : public std::true_type {
+ namespace {
  constexpr auto distance_match = 0.75;
  constexpr auto length_match = 0.05;
- constexpr auto angle_match = 0.05;
-+// Absolute angular tolerance in radians (~5.7 deg) for the pairwise rotation
-+// consistency test. Uniform across the circle, unlike the relative test it
-+// replaces - see the comment at its use site.
+-constexpr auto angle_match = 0.05;
++// Absolute tolerance on the two rotation-angle fields (radians) used by the
++// pairwise consistency test. Unlike the relative min/max test it replaces,
++// it has no 0/0 case at a quarter turn and no vanishing tolerance near zero.
 +constexpr auto angle_tol_rad = 0.10;
  constexpr auto min_match = 5;
  struct match {
      cv::Point2i p1;
-@@ -74,8 +79,14 @@ struct match {
+@@ -74,8 +78,14 @@ struct match {
      }
      bool operator<(const match& right) const
      {
@@ -2106,7 +2137,7 @@ index a5e1cdc..f5618be 100644
      }
  };
  struct angle {
-@@ -94,10 +105,18 @@ SigfmImgInfo* sigfm_copy_info(SigfmImgInfo* info) { return new SigfmImgInfo{*inf
+@@ -94,10 +104,18 @@ SigfmImgInfo* sigfm_copy_info(SigfmImgInfo* info) { return new SigfmImgInfo{*inf
  int sigfm_keypoints_count(SigfmImgInfo* info) { return info->keypoints.size(); }
  unsigned char* sigfm_serialize_binary(SigfmImgInfo* info, int* outlen)
  {
@@ -2129,7 +2160,7 @@ index a5e1cdc..f5618be 100644
  }
  
  SigfmImgInfo* sigfm_deserialize_binary(const unsigned char* bytes, int len)
-@@ -173,12 +192,21 @@ int sigfm_match_score(SigfmImgInfo* frame, SigfmImgInfo* enrolled)
+@@ -173,12 +191,21 @@ int sigfm_match_score(SigfmImgInfo* frame, SigfmImgInfo* enrolled)
                      length_match) {
  
                      double product = length_1 * length_2;
@@ -2155,7 +2186,7 @@ index a5e1cdc..f5618be 100644
                          match_1, match_2));
                  }
              }
-@@ -194,12 +222,15 @@ int sigfm_match_score(SigfmImgInfo* frame, SigfmImgInfo* enrolled)
+@@ -194,12 +221,15 @@ int sigfm_match_score(SigfmImgInfo* frame, SigfmImgInfo* enrolled)
              for (std::size_t k = j + 1; k < angles.size(); k++) {
                  angle angle_2 = angles[k];
  
