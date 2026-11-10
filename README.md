@@ -255,6 +255,7 @@ healthy service. The real fix is a patched fprintd with a bounded wait.
 ```
 patches/libfprint-55a4-local-fixes.patch    the driver patch (the actual product)
 scripts/setup-community.sh                  pinned, reproducible build wrapper
+scripts/uninstall-manual-install.sh         remove the manual /opt + drop-in install
 docs/HARDWARE-NOTES.md                      USB protocol, register and field notes
 docs/descriptors-55a4.txt                   live USB descriptor dump of the sensor
 packaging/aur/                              55a4-only AUR package skeleton
