@@ -1,0 +1,83 @@
+# libfprint-goodix55a4 (AUR package)
+
+This package installs a private libfprint build for the Goodix **27c6:55a4**
+fingerprint sensor only. It does not touch `/usr/lib/libfprint-2.so.2`; fprintd
+loads it through a systemd drop-in.
+
+## Supported machines
+
+This package is for machines where the 27c6:55a4 is the fingerprint reader.
+The private library is built with `-Ddrivers=goodixtls55x4`; it does not contain
+the distro's other fingerprint drivers. If the machine has another fingerprint
+reader, that reader will disappear from fprintd while this package is active.
+
+The upstream libfprint fork this patch is based on is archived. This is a
+community-maintained package, not an upstream release.
+
+## Install
+
+Build and install with the AUR helper or `makepkg`:
+
+```sh
+makepkg -si
+```
+
+The package installs:
+
+- `/usr/lib/libfprint-goodix55a4/libfprint-2.so.2*`
+- `/usr/lib/systemd/system/fprintd.service.d/50-goodix55a4.conf`
+- `/usr/lib/udev/hwdb.d/99-goodix55a4-autosuspend.hwdb`
+- `/usr/share/doc/libfprint-goodix55a4/`
+
+The install script reloads systemd and tries to restart fprintd so the new
+library is loaded. Replug the sensor or reboot if the autosuspend override does
+not take effect immediately.
+
+If you previously installed manually, remove the old drop-in
+`/etc/systemd/system/fprintd.service.d/10-goodix55a4.conf`. The package's
+`ExecStart` selects the packaged library, but the old drop-in can still set
+`G_MESSAGES_DEBUG=all` and point at `/opt`.
+
+## One-time sensor provisioning
+
+The driver expects the public Goodix "whitebox" PSK to be present in the
+sensor's NVM. If the sensor was not provisioned before, activation fails.
+Provisioning writes NVM permanently; read the upstream instructions and do it
+only on the intended device:
+
+<https://github.com/goodix-fp-dump/goodix-fp-dump>
+
+The package does not run provisioning automatically and does not write keys.
+
+## Known issue: `Device was already claimed`
+
+This is an fprintd bug, not a driver failure. If a client disappears while an
+action is running, fprintd 1.94.5 can wait forever for the action to finish and
+keep the device claimed. The driver cannot release that claim; restart fprintd:
+
+```sh
+sudo systemctl restart fprintd.service
+```
+
+The drop-in sets `TimeoutStopSec=5s`, so the restart should not wait the stock
+90 seconds. The package also sets `Restart=on-failure`, but that only helps if
+fprintd exits; it cannot help a daemon that is alive but wedged.
+
+## Other notes
+
+- `G_MESSAGES_DEBUG` is not enabled by default. Add a separate drop-in when
+  collecting logs.
+- The driver's baked defaults are 24 enrollment stages and a match threshold of
+  24. `GOODIX55X4_ENROLL_STAGES`, `GOODIX55X4_BZ3_THRESHOLD`,
+  `GOODIX55X4_TOUCH_DIFF`, and `GOODIX55X4_MIN_CONTRAST` remain per-unit
+  overrides.
+- The driver has no liveness/presentation-attack detection.
+- On removal, the drop-in is removed and fprintd falls back to the distro
+  libfprint, which has no 27c6:55a4 driver.
+
+## Packaging maintenance
+
+`libfprint-55a4-local-fixes.patch` in this directory is a copy of
+`../../patches/libfprint-55a4-local-fixes.patch`. Sync it and bump `pkgrel`
+(or `pkgver` if the base libfprint version changes) when the driver patch
+changes.

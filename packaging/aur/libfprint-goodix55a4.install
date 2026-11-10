@@ -1,0 +1,36 @@
+post_install() {
+  systemd-hwdb update >/dev/null 2>&1 || true
+  systemctl daemon-reload || true
+  systemctl try-restart fprintd.service >/dev/null 2>&1 || true
+
+  cat <<'EOF'
+libfprint-goodix55a4 installed.
+
+This is a private libfprint build for the Goodix 27c6:55a4 only. It does not
+include the distro's other fingerprint drivers.
+
+If the sensor has not been provisioned before, the one-time PSK provisioning is
+still required. Read /usr/share/doc/libfprint-goodix55a4/README.md first; NVM
+writes are permanent.
+
+If fprintd-verify fails with "Device was already claimed", run:
+  sudo systemctl restart fprintd.service
+This is a known fprintd issue, not a driver failure.
+EOF
+}
+
+post_upgrade() {
+  systemd-hwdb update >/dev/null 2>&1 || true
+  systemctl daemon-reload || true
+  systemctl try-restart fprintd.service >/dev/null 2>&1 || true
+}
+
+pre_remove() {
+  # Stop while the package drop-in (TimeoutStopSec=5s) is still in place.
+  systemctl stop fprintd.service >/dev/null 2>&1 || true
+}
+
+post_remove() {
+  systemd-hwdb update >/dev/null 2>&1 || true
+  systemctl daemon-reload || true
+}

@@ -1,0 +1,79 @@
+# Maintainer: Prabhat Kumar <hi@prbhtkumr.xyz>
+pkgname=libfprint-goodix55a4
+pkgver=1.94.6
+pkgrel=1
+pkgdesc="Private libfprint build for the Goodix 27c6:55a4 fingerprint sensor (55a4-only)"
+arch=('x86_64')
+url="https://github.com/prbhtkumr/goodix-55a4-libfprint"
+license=('LGPL-2.1-or-later')
+depends=('fprintd' 'glib2' 'libgusb' 'openssl' 'opencv' 'cairo' 'pixman' 'libgudev' 'systemd-libs')
+makedepends=('meson' 'ninja' 'pkgconf' 'git')
+conflicts=('libfprint-goodixtls55x4' 'libfprint-goodix55a4-git')
+install="$pkgname.install"
+# Keep this patch in sync with ../../patches/libfprint-55a4-local-fixes.patch
+# and bump pkgrel when it changes.
+source=("git+https://github.com/TheWeirdDev/libfprint.git#commit=d1ca62a"
+        "libfprint-55a4-local-fixes.patch"
+        "50-goodix55a4.conf"
+        "99-goodix55a4-autosuspend.hwdb"
+        "README.md"
+        "LICENSE"
+        "NOTICE")
+sha256sums=('SKIP'
+            '39aea2ffeab183e792838e24f16ea25530e17aece273bd3864f22b4abf736bac'
+            'cb10ab0a7990d5519338c45d9c740edc9631d751094362a480e8afc795cd7727'
+            'a0a9d078dc8c894b60316fddb74379c5709c14d30ec8dd48c787f0511928a7a3'
+            '14f08fcd5e3b6e62d94d9a95c8fc53d14057a133884a1b51dbb946587e835ff7'
+            '5df07007198989c622f5d41de8d703e7bef3d0e79d62e24332ee739a452af62a'
+            'fdfdd69053b4a57d84ee43e3fb4e2409608aa11d7c7f66200af80ddc0097c3fc')
+
+prepare() {
+  cd libfprint
+  patch -Np1 -i "$srcdir/libfprint-55a4-local-fixes.patch"
+}
+
+build() {
+  cd libfprint
+
+  # The fork's sigfm/meson.build asks for opencv4; Arch ships opencv5.pc.
+  mkdir -p "$srcdir/opencv-compat"
+  if [ -f /usr/lib/pkgconfig/opencv5.pc ]; then
+    sed 's/^Name: OpenCV$/Name: OpenCV (compat alias for opencv5)/' \
+      /usr/lib/pkgconfig/opencv5.pc > "$srcdir/opencv-compat/opencv4.pc"
+  fi
+  export PKG_CONFIG_PATH="$srcdir/opencv-compat${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+
+  meson setup build \
+    --prefix=/usr \
+    --libdir=lib \
+    --buildtype=release \
+    -Ddrivers=goodixtls55x4 \
+    -Dintrospection=false \
+    -Ddoc=false \
+    -Dinstalled-tests=false \
+    -Dudev_rules=disabled \
+    -Dudev_hwdb=disabled
+  ninja -C build
+}
+
+package() {
+  cd libfprint
+
+  install -d "$pkgdir/usr/lib/libfprint-goodix55a4"
+  install -m755 build/libfprint/libfprint-2.so.2.0.0 \
+    "$pkgdir/usr/lib/libfprint-goodix55a4/libfprint-2.so.2.0.0"
+  ln -s libfprint-2.so.2.0.0 "$pkgdir/usr/lib/libfprint-goodix55a4/libfprint-2.so.2"
+  ln -s libfprint-2.so.2 "$pkgdir/usr/lib/libfprint-goodix55a4/libfprint-2.so"
+
+  install -Dm644 "$srcdir/50-goodix55a4.conf" \
+    "$pkgdir/usr/lib/systemd/system/fprintd.service.d/50-goodix55a4.conf"
+  install -Dm644 "$srcdir/99-goodix55a4-autosuspend.hwdb" \
+    "$pkgdir/usr/lib/udev/hwdb.d/99-goodix55a4-autosuspend.hwdb"
+
+  install -Dm644 "$srcdir/README.md" \
+    "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$srcdir/LICENSE" \
+    "$pkgdir/usr/share/doc/$pkgname/LICENSE"
+  install -Dm644 "$srcdir/NOTICE" \
+    "$pkgdir/usr/share/doc/$pkgname/NOTICE"
+}

@@ -146,6 +146,24 @@ fprintd-enroll
 fprintd-verify
 ```
 
+## Packaging (Arch/AUR)
+
+[`packaging/aur/`](packaging/aur/) contains a 55a4-only package skeleton. It
+installs a private libfprint under `/usr/lib/libfprint-goodix55a4/`, selects it
+with a systemd drop-in, adds a late-sorting hwdb override to keep the sensor out
+of runtime autosuspend, and leaves the distro's `/usr/lib/libfprint-2.so.2`
+untouched.
+
+**Scope:** the private library is built with `-Ddrivers=goodixtls55x4`. It is
+for machines where 27c6:55a4 is the fingerprint reader. It does not contain the
+distro's other drivers, so other fingerprint readers will disappear from
+fprintd while this package is active. Do not install it on a machine that needs
+a different reader.
+
+The package does not provision the sensor; the one-time PSK/NVM step above is
+still required. See [`packaging/aur/README.md`](packaging/aur/README.md) for
+install, upgrade, removal, and packaging-maintenance notes.
+
 ## Enrollment guidance (this sensor is small)
 
 The 55a4 sensing area is small relative to a fingertip, so a template only
@@ -215,6 +233,23 @@ fingerprint PAM module is inert unless a PAM service references it, so a
 system without such a line is never affected: installing this driver
 changes nothing about your PAM setup.
 
+**Why does `fprintd-verify` say `Device was already claimed`?**
+
+This is an fprintd bug, not a driver failure. If a client disappears while an
+action is running (an interrupted `fprintd-verify`, a lock-screen listener that
+goes away, a suspend), fprintd 1.94.5 can wait forever for the action to finish
+and keep the device claimed. The driver cannot release that claim. Restart
+fprintd:
+
+```sh
+sudo systemctl restart fprintd.service
+```
+
+The stock unit can take 90 seconds to stop because the same nested loop ignores
+SIGTERM; the AUR package's drop-in sets `TimeoutStopSec=5s`. `Restart=on-failure`
+does not help this case: fprintd is alive and answering D-Bus, so systemd sees a
+healthy service. The real fix is a patched fprintd with a bounded wait.
+
 ## Repository layout
 
 ```
@@ -222,6 +257,7 @@ patches/libfprint-55a4-local-fixes.patch    the driver patch (the actual product
 scripts/setup-community.sh                  pinned, reproducible build wrapper
 docs/HARDWARE-NOTES.md                      USB protocol, register and field notes
 docs/descriptors-55a4.txt                   live USB descriptor dump of the sensor
+packaging/aur/                              55a4-only AUR package skeleton
 tests/security/                             security fuzzing and regression suites
 LICENSE                                     LGPL-2.1-or-later
 NOTICE                                      third-party attributions

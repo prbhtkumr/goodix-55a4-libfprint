@@ -1,0 +1,6 @@
+# Keep the Goodix 27c6:55a4 out of USB runtime autosuspend.
+# Sorts after systemd's 60-autosuspend-fingerprint-reader.hwdb and
+# libfprint's 60-autosuspend-libfprint-2.hwdb, so these values win.
+usb:v27C6p55A4*
+ ID_AUTOSUSPEND=0
+ ID_PERSIST=0
