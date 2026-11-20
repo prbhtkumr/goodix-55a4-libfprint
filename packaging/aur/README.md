@@ -60,8 +60,9 @@ sudo systemctl restart fprintd.service
 ```
 
 The drop-in sets `TimeoutStopSec=5s`, so the restart should not wait the stock
-90 seconds. The package also sets `Restart=on-failure`, but that only helps if
-fprintd exits; it cannot help a daemon that is alive but wedged.
+90 seconds. It does not set `Restart=on-failure`: fprintd is D-Bus activated, so
+a private library broken by an OpenCV/ABI update must not restart-loop; the next
+client request starts it again.
 
 ## Other notes
 
@@ -81,3 +82,9 @@ fprintd exits; it cannot help a daemon that is alive but wedged.
 `../../patches/libfprint-55a4-local-fixes.patch`. Sync it and bump `pkgrel`
 (or `pkgver` if the base libfprint version changes) when the driver patch
 changes.
+
+**Rebuild after ABI updates.** This private library links the distro's OpenCV,
+OpenSSL, GLib, GUsb, etc. An OpenCV soname bump (for example `.so.500` to
+`.so.501`) makes the installed library unloadable until the package is rebuilt.
+The install script checks `ldd` and warns about missing dependencies, but the
+fix is always to rebuild and reinstall the package.

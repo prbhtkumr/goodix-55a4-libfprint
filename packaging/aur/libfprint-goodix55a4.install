@@ -1,7 +1,28 @@
+check_private_lib() {
+  local lib=/usr/lib/libfprint-goodix55a4/libfprint-2.so.2
+
+  if [ ! -e "$lib" ]; then
+    return 0
+  fi
+  if ldd "$lib" 2>/dev/null | grep -q 'not found'; then
+    cat <<'EOF'
+
+WARNING: the private libfprint has missing runtime dependencies:
+EOF
+    ldd "$lib" 2>/dev/null | grep 'not found' | sed 's/^/  /'
+    cat <<'EOF'
+The package probably needs rebuilding after an OpenCV/ABI update.
+Run makepkg -f && sudo pacman -U libfprint-goodix55a4-*.pkg.tar.zst
+EOF
+  fi
+}
+
 post_install() {
   systemd-hwdb update >/dev/null 2>&1 || true
   systemctl daemon-reload || true
+  systemctl reset-failed fprintd.service >/dev/null 2>&1 || true
   systemctl try-restart fprintd.service >/dev/null 2>&1 || true
+  check_private_lib
 
   cat <<'EOF'
 libfprint-goodix55a4 installed.
@@ -33,7 +54,9 @@ EOF
 post_upgrade() {
   systemd-hwdb update >/dev/null 2>&1 || true
   systemctl daemon-reload || true
+  systemctl reset-failed fprintd.service >/dev/null 2>&1 || true
   systemctl try-restart fprintd.service >/dev/null 2>&1 || true
+  check_private_lib
 }
 
 pre_remove() {
