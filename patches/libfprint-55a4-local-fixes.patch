@@ -1,5 +1,5 @@
 diff --git a/libfprint/drivers/goodixtls/goodix.c b/libfprint/drivers/goodixtls/goodix.c
-index 417a37c..be5ea4d 100644
+index 417a37c..fe321b2 100644
 --- a/libfprint/drivers/goodixtls/goodix.c
 +++ b/libfprint/drivers/goodixtls/goodix.c
 @@ -56,6 +56,18 @@ typedef struct
@@ -124,7 +124,7 @@ index 417a37c..be5ea4d 100644
          // GOODIX 55x4: Remove first 9 to get valid TLS content
          goodix_receive_done(dev, payload+9, payload_len-9, NULL);
          break;
-@@ -422,6 +499,32 @@ goodix_receive_pack (FpDevice *dev, guint8 *data, guint32 length)
+@@ -422,6 +499,33 @@ goodix_receive_pack (FpDevice *dev, guint8 *data, guint32 length)
    priv->length = 0;
  }
  
@@ -143,6 +143,7 @@ index 417a37c..be5ea4d 100644
 +
 +  if (error)
 +    {
++      priv->reimage_tries = 0;
 +      if (cb)
 +        cb (dev, NULL, 0, ud, error);
 +      return;
@@ -157,7 +158,7 @@ index 417a37c..be5ea4d 100644
  void
  goodix_receive_data_cb (FpiUsbTransfer *transfer, FpDevice *dev,
                          gpointer user_data, GError *error)
-@@ -430,9 +533,27 @@ goodix_receive_data_cb (FpiUsbTransfer *transfer, FpDevice *dev,
+@@ -430,9 +534,27 @@ goodix_receive_data_cb (FpiUsbTransfer *transfer, FpDevice *dev,
    FpiDeviceGoodixTlsPrivate *priv =
      fpi_device_goodixtls_get_instance_private (self);
  
@@ -185,7 +186,7 @@ index 417a37c..be5ea4d 100644
        return;
      }
    if (error)
-@@ -441,14 +562,26 @@ goodix_receive_data_cb (FpiUsbTransfer *transfer, FpDevice *dev,
+@@ -441,14 +563,26 @@ goodix_receive_data_cb (FpiUsbTransfer *transfer, FpDevice *dev,
        fp_warn ("Receive data error: %s", error->message);
        g_error_free (error);
  
@@ -215,7 +216,7 @@ index 417a37c..be5ea4d 100644
  }
  
  void
-@@ -479,7 +612,11 @@ goodix_start_read_loop (FpDevice *dev)
+@@ -479,7 +613,11 @@ goodix_start_read_loop (FpDevice *dev)
    if (g_cancellable_is_cancelled (priv->transfer_cancel_tkn))
      g_cancellable_reset (priv->transfer_cancel_tkn);
  
@@ -228,7 +229,7 @@ index 417a37c..be5ea4d 100644
  }
  
  void
-@@ -487,10 +624,16 @@ goodix_receive_data (FpDevice *dev)
+@@ -487,10 +625,16 @@ goodix_receive_data (FpDevice *dev)
  {
    FpiDeviceGoodixTls *self = FPI_DEVICE_GOODIXTLS (dev);
    FpiDeviceGoodixTlsClass *class = FPI_DEVICE_GOODIXTLS_GET_CLASS (self);
@@ -246,7 +247,7 @@ index 417a37c..be5ea4d 100644
    transfer->short_is_error = FALSE;
  
    fpi_usb_transfer_fill_bulk (transfer, class->ep_in,
-@@ -513,12 +656,24 @@ goodix_send_data (FpDevice *dev, guint8 *data, guint32 length,
+@@ -513,12 +657,24 @@ goodix_send_data (FpDevice *dev, guint8 *data, guint32 length,
    FpiDeviceGoodixTls *self = FPI_DEVICE_GOODIXTLS (dev);
    FpiDeviceGoodixTlsClass *class = FPI_DEVICE_GOODIXTLS_GET_CLASS (self);
  
@@ -272,7 +273,7 @@ index 417a37c..be5ea4d 100644
                                         GOODIX_EP_OUT_MAX_BUF_SIZE, NULL);
  
        if (!fpi_usb_transfer_submit_sync (transfer, GOODIX_TIMEOUT,
-@@ -596,7 +751,11 @@ goodix_send_protocol (
+@@ -596,7 +752,11 @@ goodix_send_protocol (
        goodix_receive_done (dev, NULL, 0, error);
        return;
      }
@@ -285,7 +286,7 @@ index 417a37c..be5ea4d 100644
  }
  void
  goodix_send_nop (FpDevice *dev, GoodixNoneCallback callback,
-@@ -607,7 +766,7 @@ goodix_send_nop (FpDevice *dev, GoodixNoneCallback callback,
+@@ -607,7 +767,7 @@ goodix_send_nop (FpDevice *dev, GoodixNoneCallback callback,
  
    if (callback)
      {
@@ -294,7 +295,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -630,7 +789,7 @@ void goodix_send_drv_state(FpDevice *dev, GoodixSuccessCallback callback,
+@@ -630,7 +790,7 @@ void goodix_send_drv_state(FpDevice *dev, GoodixSuccessCallback callback,
    GoodixCallbackInfo *cb_info;
  
    if (callback) {
@@ -303,7 +304,7 @@ index 417a37c..be5ea4d 100644
  
      cb_info->callback = G_CALLBACK(callback);
      cb_info->user_data = user_data;
-@@ -654,7 +813,7 @@ void goodix_send_mcu_get_pov_image(FpDevice *dev, GoodixSuccessCallback callback
+@@ -654,7 +814,7 @@ void goodix_send_mcu_get_pov_image(FpDevice *dev, GoodixSuccessCallback callback
    GoodixCallbackInfo *cb_info;
  
    if (callback) {
@@ -312,7 +313,7 @@ index 417a37c..be5ea4d 100644
  
      cb_info->callback = G_CALLBACK(callback);
      cb_info->user_data = user_data;
-@@ -682,7 +841,7 @@ goodix_send_mcu_get_image (FpDevice *dev, GoodixImageCallback callback,
+@@ -682,7 +842,7 @@ goodix_send_mcu_get_image (FpDevice *dev, GoodixImageCallback callback,
  
    if (callback)
      {
@@ -321,7 +322,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -709,7 +868,7 @@ goodix_send_mcu_switch_to_fdt_down (FpDevice *dev, guint8 *mode,
+@@ -709,7 +869,7 @@ goodix_send_mcu_switch_to_fdt_down (FpDevice *dev, guint8 *mode,
  
    if (callback)
      {
@@ -330,7 +331,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -734,7 +893,7 @@ goodix_send_mcu_switch_to_fdt_up (FpDevice *dev, guint8 *mode,
+@@ -734,7 +894,7 @@ goodix_send_mcu_switch_to_fdt_up (FpDevice *dev, guint8 *mode,
  
    if (callback)
      {
@@ -339,7 +340,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -759,7 +918,7 @@ goodix_send_mcu_switch_to_fdt_up_no_reply (FpDevice *dev, guint8 *mode,
+@@ -759,7 +919,7 @@ goodix_send_mcu_switch_to_fdt_up_no_reply (FpDevice *dev, guint8 *mode,
  
    if (callback)
      {
@@ -348,7 +349,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -785,7 +944,7 @@ goodix_send_mcu_switch_to_fdt_mode (FpDevice *dev, guint8 *mode,
+@@ -785,7 +945,7 @@ goodix_send_mcu_switch_to_fdt_mode (FpDevice *dev, guint8 *mode,
  
    if (callback)
      {
@@ -357,7 +358,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -809,7 +968,7 @@ goodix_send_nav_0 (FpDevice *dev, GoodixDefaultCallback callback,
+@@ -809,7 +969,7 @@ goodix_send_nav_0 (FpDevice *dev, GoodixDefaultCallback callback,
  
    if (callback)
      {
@@ -366,7 +367,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -835,7 +994,7 @@ goodix_send_mcu_switch_to_idle_mode (FpDevice *dev, guint8 sleep_time,
+@@ -835,7 +995,7 @@ goodix_send_mcu_switch_to_idle_mode (FpDevice *dev, guint8 sleep_time,
  
    if (callback)
      {
@@ -375,7 +376,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -861,7 +1020,7 @@ goodix_send_mcu_switch_to_sleep_mode (FpDevice *dev, guint8 sleep_time,
+@@ -861,7 +1021,7 @@ goodix_send_mcu_switch_to_sleep_mode (FpDevice *dev, guint8 sleep_time,
  
    if (callback)
      {
@@ -384,7 +385,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -887,7 +1046,7 @@ goodix_send_mcu_switch_to_sleep_mode_realtek (FpDevice *dev, guint8 value,
+@@ -887,7 +1047,7 @@ goodix_send_mcu_switch_to_sleep_mode_realtek (FpDevice *dev, guint8 value,
  
    if (callback)
      {
@@ -393,7 +394,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -919,7 +1078,7 @@ goodix_send_write_sensor_register (FpDevice *dev, guint16 address,
+@@ -919,7 +1079,7 @@ goodix_send_write_sensor_register (FpDevice *dev, guint16 address,
  
    if (callback)
      {
@@ -402,7 +403,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -950,7 +1109,7 @@ goodix_send_read_sensor_register (FpDevice *dev, guint16 address,
+@@ -950,7 +1110,7 @@ goodix_send_read_sensor_register (FpDevice *dev, guint16 address,
  
    if (callback)
      {
@@ -411,7 +412,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -976,7 +1135,7 @@ goodix_send_upload_config_mcu (FpDevice *dev, guint8 *config,
+@@ -976,7 +1136,7 @@ goodix_send_upload_config_mcu (FpDevice *dev, guint8 *config,
  
    if (callback)
      {
@@ -420,7 +421,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1004,7 +1163,7 @@ goodix_send_set_powerdown_scan_frequency (FpDevice             *dev,
+@@ -1004,7 +1164,7 @@ goodix_send_set_powerdown_scan_frequency (FpDevice             *dev,
  
    if (callback)
      {
@@ -429,7 +430,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1029,7 +1188,7 @@ goodix_send_enable_chip (FpDevice *dev, gboolean enable,
+@@ -1029,7 +1189,7 @@ goodix_send_enable_chip (FpDevice *dev, gboolean enable,
  
    if (callback)
      {
@@ -438,7 +439,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1059,7 +1218,7 @@ goodix_send_reset (FpDevice *dev, gboolean reset_sensor, guint8 sleep_time,
+@@ -1059,7 +1219,7 @@ goodix_send_reset (FpDevice *dev, gboolean reset_sensor, guint8 sleep_time,
  
    if (callback)
      {
@@ -447,7 +448,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1085,7 +1244,7 @@ goodix_send_firmware_version (FpDevice                     *dev,
+@@ -1085,7 +1245,7 @@ goodix_send_firmware_version (FpDevice                     *dev,
  
    if (callback)
      {
@@ -456,7 +457,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1110,7 +1269,7 @@ goodix_send_query_mcu_state (FpDevice *dev, GoodixDefaultCallback callback,
+@@ -1110,7 +1270,7 @@ goodix_send_query_mcu_state (FpDevice *dev, GoodixDefaultCallback callback,
  
    if (callback)
      {
@@ -465,7 +466,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1136,7 +1295,7 @@ goodix_send_request_tls_connection (FpDevice             *dev,
+@@ -1136,7 +1296,7 @@ goodix_send_request_tls_connection (FpDevice             *dev,
  
    if (callback)
      {
@@ -474,7 +475,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1162,7 +1321,7 @@ goodix_send_tls_successfully_established (FpDevice          *dev,
+@@ -1162,7 +1322,7 @@ goodix_send_tls_successfully_established (FpDevice          *dev,
  
    if (callback)
      {
@@ -483,7 +484,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1187,7 +1346,7 @@ goodix_send_read_otp (FpDevice *dev, GoodixDefaultCallback callback,
+@@ -1187,7 +1347,7 @@ goodix_send_read_otp (FpDevice *dev, GoodixDefaultCallback callback,
  
    if (callback)
      {
@@ -492,7 +493,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1223,7 +1382,7 @@ goodix_send_preset_psk_write (FpDevice *dev, guint32 flags, guint8 *psk,
+@@ -1223,7 +1383,7 @@ goodix_send_preset_psk_write (FpDevice *dev, guint32 flags, guint8 *psk,
  
    if (callback)
      {
@@ -501,7 +502,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1242,13 +1401,19 @@ goodix_send_preset_psk_write (FpDevice *dev, guint32 flags, guint8 *psk,
+@@ -1242,13 +1402,19 @@ goodix_send_preset_psk_write (FpDevice *dev, guint32 flags, guint8 *psk,
  void goodix_send_preset_psk_read(FpDevice *dev, guint32 flags, guint16 length,
                                   GoodixPresetPskReadCallback callback,
                                   gpointer user_data) {
@@ -524,7 +525,7 @@ index 417a37c..be5ea4d 100644
  
        cb_info->callback = G_CALLBACK (callback);
        cb_info->user_data = user_data;
-@@ -1285,6 +1450,10 @@ goodix_dev_init (FpDevice *dev, GError **error)
+@@ -1285,6 +1451,10 @@ goodix_dev_init (FpDevice *dev, GError **error)
    priv->user_data = NULL;
    priv->data = NULL;
    priv->length = 0;
@@ -535,15 +536,18 @@ index 417a37c..be5ea4d 100644
    priv->transfer_cancel_tkn = g_cancellable_new ();
  
    return g_usb_device_claim_interface (fpi_device_get_usb_device (dev),
-@@ -1303,6 +1472,7 @@ goodix_reset_state (FpDevice *dev)
+@@ -1303,6 +1473,10 @@ goodix_reset_state (FpDevice *dev)
    priv->reply = FALSE;
    priv->callback = NULL;
    priv->user_data = NULL;
-+  priv->reimage_tries = 0;
++  /* reimage_tries is deliberately not reset here: goodix_receive_done ()
++     calls this on every completed command, including the TLS handshake and
++     the retried GET_IMAGE, so clearing it here would defeat the 0xd0 retry
++     cap. It is cleared on open, on a decrypted image, and when giving up. */
  }
  
  void
-@@ -1322,14 +1492,28 @@ goodix_dev_deinit (FpDevice *dev, GError **error)
+@@ -1322,14 +1496,28 @@ goodix_dev_deinit (FpDevice *dev, GError **error)
    FpiDeviceGoodixTlsPrivate *priv =
      fpi_device_goodixtls_get_instance_private (self);
  
@@ -576,7 +580,7 @@ index 417a37c..be5ea4d 100644
  
    return g_usb_device_release_interface (fpi_device_get_usb_device (dev),
                                           class->interface, 0, error);
-@@ -1354,6 +1538,10 @@ goodix_read_tls (FpDevice *dev, GoodixTlsCallback callback,
+@@ -1354,6 +1542,10 @@ goodix_read_tls (FpDevice *dev, GoodixTlsCallback callback,
    priv->user_data = user_data;
    priv->reply = TRUE;
    priv->cmd = 0;
@@ -587,7 +591,7 @@ index 417a37c..be5ea4d 100644
  }
  
  enum tls_states {
-@@ -1490,6 +1678,12 @@ tls_handshake_run (FpiSsm *ssm, FpDevice *dev)
+@@ -1490,6 +1682,12 @@ tls_handshake_run (FpiSsm *ssm, FpDevice *dev)
            fpi_ssm_mark_failed (ssm, err);
            return;
          }
@@ -600,7 +604,7 @@ index 417a37c..be5ea4d 100644
        fpi_ssm_next_state (ssm);
      }
  }
-@@ -1548,10 +1742,10 @@ goodix_tls (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
+@@ -1548,10 +1746,10 @@ goodix_tls (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
    FpiDeviceGoodixTlsPrivate *priv =
      fpi_device_goodixtls_get_instance_private (self);
    g_assert (priv->tls_hop == NULL);
@@ -613,7 +617,7 @@ index 417a37c..be5ea4d 100644
    priv->tls_ready_callback->callback = G_CALLBACK (callback);
    priv->tls_ready_callback->user_data = user_data;
    GoodixTlsServer *s = priv->tls_hop;
-@@ -1562,6 +1756,22 @@ goodix_tls (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
+@@ -1562,6 +1760,22 @@ goodix_tls (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
      {
        fp_err ("failed to init tls server, error: %s, code: %d", err->message,
                err->code);
@@ -636,7 +640,7 @@ index 417a37c..be5ea4d 100644
        return;
      }
  
-@@ -1603,7 +1813,7 @@ goodix_tls_ready_image_handler (FpDevice *dev, guint8 *data,
+@@ -1603,7 +1817,7 @@ goodix_tls_ready_image_handler (FpDevice *dev, guint8 *data,
      goodix_tls_client_send(priv->tls_hop, data, length);
  
    const guint16 size = -1;
@@ -645,7 +649,7 @@ index 417a37c..be5ea4d 100644
    GError *err = NULL;
    int read_size = goodix_tls_server_receive (priv->tls_hop, buff, size, &err);
  
-@@ -1615,7 +1825,7 @@ goodix_tls_ready_image_handler (FpDevice *dev, guint8 *data,
+@@ -1615,7 +1829,7 @@ goodix_tls_ready_image_handler (FpDevice *dev, guint8 *data,
      }
  
    callback (dev, buff, read_size, cb_info->user_data, NULL);
@@ -654,7 +658,7 @@ index 417a37c..be5ea4d 100644
    g_free (cb_info);
  }
  
-@@ -1624,7 +1834,7 @@ goodix_tls_read_image (FpDevice *dev, GoodixImageCallback callback,
+@@ -1624,7 +1838,7 @@ goodix_tls_read_image (FpDevice *dev, GoodixImageCallback callback,
                         gpointer user_data)
  {
    g_assert (callback);
@@ -664,10 +668,10 @@ index 417a37c..be5ea4d 100644
    cb_info->callback = G_CALLBACK (callback);
    cb_info->user_data = user_data;
 diff --git a/libfprint/drivers/goodixtls/goodix55x4.c b/libfprint/drivers/goodixtls/goodix55x4.c
-index 20db582..1ae1074 100644
+index 20db582..e70ec79 100644
 --- a/libfprint/drivers/goodixtls/goodix55x4.c
 +++ b/libfprint/drivers/goodixtls/goodix55x4.c
-@@ -51,16 +51,120 @@
+@@ -51,16 +51,130 @@
  // extra end
  #define GOODIX55X4_RAW_FRAME_SIZE                                              \
    (GOODIX55X4_HEIGHT * GOODIX55X4_SCAN_WIDTH) / 4 * 6
@@ -780,6 +784,16 @@ index 20db582..1ae1074 100644
 +  // recovery attempt per activation, cleared again in dev_activate.
 +  gboolean nop_wake_tried;
 +
++  // Pending finger-poll or calibration retry timer, and the SSM it will
++  // resume. dev_deactivate() destroys the timer and fails that SSM, so a scan
++  // cancelled mid-poll cannot resume while the sleep sequence owns the
++  // transport. Cleared when the timer fires.
++  GSource *retry_timeout;
++  FpiSsm *retry_ssm;
++  // Set while dev_deactivate() cancels a parked scan, so scan_complete()
++  // drops the resulting cancellation instead of reporting a session error.
++  gboolean scan_cancelling;
++
 +  // Effective touch threshold; see GOODIX55X4_TOUCH_DIFF.
 +  double touch_diff;
 +
@@ -789,7 +803,7 @@ index 20db582..1ae1074 100644
  
    Goodix55X4Pix empty_img[GOODIX55X4_FRAME_SIZE];
  };
-@@ -71,7 +175,18 @@ G_DECLARE_FINAL_TYPE(FpiDeviceGoodixTls55X4, fpi_device_goodixtls55x4, FPI,
+@@ -71,7 +185,18 @@ G_DECLARE_FINAL_TYPE(FpiDeviceGoodixTls55X4, fpi_device_goodixtls55x4, FPI,
  G_DEFINE_TYPE(FpiDeviceGoodixTls55X4, fpi_device_goodixtls55x4,
                FPI_TYPE_DEVICE_GOODIXTLS);
  
@@ -809,9 +823,11 @@ index 20db582..1ae1074 100644
  
  // ---- ACTIVE SECTION START ----
  
-@@ -106,7 +221,12 @@ static void check_firmware_version(FpDevice *dev, gchar *firmware,
+@@ -104,9 +229,13 @@ static void check_firmware_version(FpDevice *dev, gchar *firmware,
+   }
+ 
    fp_dbg("Device firmware: \"%s\"", firmware);
-   g_print("%s\n", firmware);
+-  g_print("%s\n", firmware);
  
 -  if (strcmp(firmware, GOODIX_55X4_FIRMWARE_VERSION)) {
 +  /* The chip flip-flops its reported family string between GF3208 and GF3268
@@ -823,7 +839,16 @@ index 20db582..1ae1074 100644
      g_set_error(&error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                  "Invalid device firmware: \"%s\"", firmware);
      fpi_ssm_mark_failed(user_data, error);
-@@ -247,6 +367,89 @@ static void check_mcu_pov_image(FpDevice *dev, gboolean success,
+@@ -205,7 +334,7 @@ static void check_sleep_realtek(FpDevice *dev, gboolean success, gpointer user_d
+                                     "failed to put into sleep mode (realtek)"));
+     return;
+   } else {
+-    g_print("Device is now on sleep\n");
++    fp_dbg("Device is now on sleep");
+   }
+   fpi_ssm_next_state(user_data);
+ }
+@@ -247,45 +376,128 @@ static void check_mcu_pov_image(FpDevice *dev, gboolean success,
    }
  }
  
@@ -913,7 +938,9 @@ index 20db582..1ae1074 100644
  static void activate_run_state(FpiSsm *ssm, FpDevice *dev) {
  
    switch (fpi_ssm_get_cur_state(ssm)) {
-@@ -255,7 +458,7 @@ static void activate_run_state(FpiSsm *ssm, FpDevice *dev) {
+   case ACTIVATE_READ_AND_NOP:
+-    g_print("Read and NO OP\n");
++    fp_dbg("Read and NO OP");
      // Nop seems to clear the previous command buffer. But we are
      // unable to do so.
      goodix_start_read_loop(dev);
@@ -922,7 +949,60 @@ index 20db582..1ae1074 100644
      break;
  
    case ACTIVATE_ENABLE_CHIP:
-@@ -312,12 +515,14 @@ static void activate_run_state(FpiSsm *ssm, FpDevice *dev) {
+-    g_print("Enable Chip\n");
++    fp_dbg("Enable Chip");
+     goodix_send_enable_chip(dev, TRUE, check_none, ssm);
+     break;
+ 
+   case ACTIVATE_NOP:
+-    g_print("NO OP\n");
++    fp_dbg("NO OP");
+     goodix_send_nop(dev, check_none, ssm);
+     break;
+ 
+   case ACTIVATE_CHECK_FW_VER:
+-    g_print("Checking FW\n");
++    fp_dbg("Checking FW");
+     goodix_send_firmware_version(dev, check_firmware_version, ssm);
+     break;
+ 
+   case ACTIVATE_CHECK_PSK:
+-    g_print("Checking PSK\n");
++    fp_dbg("Checking PSK");
+     goodix_send_preset_psk_read(dev, GOODIX_55X4_PSK_FLAGS, 32,
+                                 check_preset_psk_read, ssm);
+     break;
+ 
+   case ACTIVATE_RESET:
+-    g_print("Reset Device\n");
++    fp_dbg("Reset Device");
+     goodix_send_reset(dev, TRUE, 20, check_reset, ssm);
+     break;
+ 
+   case ACTIVATE_SET_MCU_IDLE:
+-    g_print("Device IDLE\n");
++    fp_dbg("Device IDLE");
+     goodix_send_mcu_switch_to_idle_mode(dev, 20, check_idle, ssm);
+     break;
+ 
+@@ -294,14 +506,14 @@ static void activate_run_state(FpiSsm *ssm, FpDevice *dev) {
+     //     break;
+ 
+   case ACTIVATE_SET_MCU_CONFIG:
+-    g_print("Uploading Device Config\n");
++    fp_dbg("Uploading Device Config");
+     goodix_send_upload_config_mcu(dev, goodix_55x4_config,
+                                   sizeof(goodix_55x4_config), NULL,
+                                   check_config_upload, ssm);
+     break;
+ 
+     // case ACTIVATE_SET_POWERDOWN_SCAN_FREQUENCY:
+-    //     g_print("Powerdown Scan Freq\n");
++    //     fp_dbg("Powerdown Scan Freq");
+     //     /*goodix_send_set_powerdown_scan_frequency(
+     //         dev, 100, check_powerdown_scan_freq, ssm);*/
+     //     //goodix_send_drv_state(dev, check_powerdown_scan_freq, ssm);
+@@ -312,12 +524,14 @@ static void activate_run_state(FpiSsm *ssm, FpDevice *dev) {
  
  static void tls_activation_complete(FpDevice *dev, gpointer user_data,
                                      GError *error) {
@@ -941,7 +1021,7 @@ index 20db582..1ae1074 100644
    fpi_image_device_activate_complete(image_dev, error);
  }
  
-@@ -340,6 +545,10 @@ static void activate_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
+@@ -340,6 +554,10 @@ static void activate_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
  
  enum SCAN_STAGES {
    SCAN_STAGE_CALIBRATE,
@@ -952,7 +1032,7 @@ index 20db582..1ae1074 100644
    SCAN_STAGE_SWITCH_TO_FDT_MODE,
    SCAN_STAGE_SWITCH_TO_FDT_DOWN,
    SCAN_STAGE_GET_IMG,
-@@ -348,11 +557,17 @@ enum SCAN_STAGES {
+@@ -348,11 +566,17 @@ enum SCAN_STAGES {
    SCAN_STAGE_SWITCH_TO_FDT_UP,
  //  SCAN_STAGE_SWITCH_TO_SLEEP_MODE,
  //  SCAN_STAGE_SWITCH_TO_SLEEP_MODE_REALTEK,
@@ -970,7 +1050,7 @@ index 20db582..1ae1074 100644
    SLEEP_STAGE_SWITCH_TO_SLEEP_MODE,
    SLEEP_STAGE_SWITCH_TO_SLEEP_MODE_REALTEK,
    SLEEP_STAGE_DEACTIVATE,
-@@ -360,6 +575,85 @@ enum SLEEP_STAGES {
+@@ -360,14 +584,93 @@ enum SLEEP_STAGES {
  };
  
  
@@ -1056,7 +1136,17 @@ index 20db582..1ae1074 100644
  static void check_none_cmd(FpDevice *dev, guint8 *data, guint16 len,
                             gpointer ssm, GError *err) {
    if (err) {
-@@ -429,26 +723,51 @@ static void squash_frame(Goodix55X4Pix *frame, guint8 *squashed) {
+-    g_print("CHECK NONE FAILED\n");
++    fp_dbg("CHECK NONE FAILED");
+     fpi_ssm_mark_failed(ssm, err);
+     return;
+   }
+-  g_print("CHECK NONE SUCCESS\n");
++  fp_dbg("CHECK NONE SUCCESS");
+   fpi_ssm_next_state(ssm);
+ }
+ 
+@@ -429,26 +732,51 @@ static void squash_frame(Goodix55X4Pix *frame, guint8 *squashed) {
   * @param squashed
   */
  static void squash_frame_linear(Goodix55X4Pix *frame, guint8 *squashed) {
@@ -1120,7 +1210,7 @@ index 20db582..1ae1074 100644
    }
  }
  
-@@ -480,28 +799,50 @@ postprocess_frame(Goodix55X4Pix frame[GOODIX55X4_FRAME_SIZE],
+@@ -480,72 +808,208 @@ postprocess_frame(Goodix55X4Pix frame[GOODIX55X4_FRAME_SIZE],
    return sum != 0;
  }
  
@@ -1177,15 +1267,43 @@ index 20db582..1ae1074 100644
    self->frames = g_slist_append(self->frames, frame);
  }
  
++// Park @ssm on a retry timer. Only one can be pending: the scan SSM and its
++// calibration sub-SSM run strictly one after the other.
++static void schedule_retry(FpDevice *dev, guint delay_ms, FpTimeoutFunc func,
++                           FpiSsm *ssm) {
++  FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
++
++  if (self->retry_timeout) {
++    // Not reachable today; fail soft rather than abort fprintd if a future
++    // change ever overlaps two scans.
++    fp_warn("replacing a pending retry timer");
++    g_clear_pointer(&self->retry_timeout, g_source_destroy);
++  }
++  self->retry_ssm = ssm;
++  self->retry_timeout = fpi_device_add_timeout(dev, delay_ms, func, ssm, NULL);
++}
++
++// Called first thing in each retry callback: the source is destroyed once
++// the callback returns, so the stored pointer must not outlive it.
++static void retry_fired(FpDevice *dev) {
++  FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
++
++  self->retry_timeout = NULL;
++  self->retry_ssm = NULL;
++}
++
 +static void retry_finger_poll(FpDevice *dev, gpointer user_data) {
 +  FpiSsm *ssm = user_data;
++  retry_fired(dev);
 +  fpi_ssm_jump_to_state(ssm, SCAN_STAGE_SWITCH_TO_FDT_MODE);
 +}
 +
  static void scan_on_read_img(FpDevice *dev, guint8 *data, guint16 len,
                               gpointer ssm, GError *err) {
-   g_print("SCAN_ON_READ_IMG\n");
-@@ -510,42 +851,130 @@ static void scan_on_read_img(FpDevice *dev, guint8 *data, guint16 len,
+-  g_print("SCAN_ON_READ_IMG\n");
++  fp_dbg("SCAN_ON_READ_IMG");
+   if (err) {
+     fpi_ssm_mark_failed(ssm, err);
      return;
    }
  
@@ -1227,7 +1345,7 @@ index 20db582..1ae1074 100644
 +    else
 +      fp_info("touch threshold overridden to %.0f", self->touch_diff);
 +  }
-+  g_print("Finger-detect poll: diff vs background = %.1f\n", diff);
++  fp_dbg("Finger-detect poll: diff vs background = %.1f", diff);
  
 -    GSList *frames = NULL;
 -    frame_processing_info pinfo = {.dev = self, .frames = &frames};
@@ -1240,8 +1358,8 @@ index 20db582..1ae1074 100644
  
 -    g_slist_foreach(raw_frames, (GFunc)process_frame, &pinfo);
 -    frames = g_slist_reverse(frames);
-+    fpi_device_add_timeout(dev, GOODIX55X4_FINGER_DETECT_POLL_DELAY_MS,
-+                           retry_finger_poll, ssm, NULL);
++    schedule_retry(dev, GOODIX55X4_FINGER_DETECT_POLL_DELAY_MS,
++                   retry_finger_poll, ssm);
 +    return;
 +  }
  
@@ -1281,7 +1399,7 @@ index 20db582..1ae1074 100644
 +  for (int i = 0; i != GOODIX55X4_FRAME_SIZE; ++i)
 +    avg[i] = nframes ? acc[i] / nframes : 0;
 +  g_free(acc);
-+  g_print("Averaged %d frames\n", nframes);
++  fp_dbg("Averaged %d frames", nframes);
  
 -    g_print("Next State\n");
 -    fpi_ssm_next_state(ssm);
@@ -1304,17 +1422,17 @@ index 20db582..1ae1074 100644
 +                             : GOODIX55X4_MIN_CONTRAST_DEFAULT;
 +    if (self->min_contrast > 0.0)
 +      fp_info("contrast gate overridden to %.1f", self->min_contrast);
-   }
++  }
 +  double contrast =
 +      frame_contrast_score(aframe->data, GOODIX55X4_WIDTH, GOODIX55X4_HEIGHT);
-+  g_print("Image contrast stddev: %.1f (min %.1f)\n", contrast,
++  fp_dbg("Image contrast stddev: %.1f (min %.1f)", contrast,
 +          self->min_contrast);
 +  if (self->min_contrast > 0.0 && contrast < self->min_contrast) {
 +    g_free(aframe);
 +    fpi_ssm_mark_failed(ssm,
 +                        fpi_device_retry_new(FP_DEVICE_RETRY_CENTER_FINGER));
 +    return;
-+  }
+   }
 +
 +  GSList *frames = g_slist_append(NULL, aframe);
 +  struct fpi_frame_asmbl_ctx assembly_ctx;
@@ -1329,7 +1447,7 @@ index 20db582..1ae1074 100644
 +  g_slist_free_full(self->frames, g_free);
 +  self->frames = NULL;
 +
-+  g_print("Signal IMG Capture\n");
++  fp_dbg("Signal IMG Capture");
 +  fpi_image_device_image_captured(img_dev, img);
 +
 +  // TRIED AND REVERTED: reporting the finger gone here surfaces the result
@@ -1343,7 +1461,7 @@ index 20db582..1ae1074 100644
  }
  
  gboolean save_image_to_pgm2(guchar *data, const char *path) {
-@@ -607,28 +1036,180 @@ gboolean save_image_to_pgm(FpImage *img, const char *path) {
+@@ -607,28 +1071,183 @@ gboolean save_image_to_pgm(FpImage *img, const char *path) {
  }
  
  enum scan_empty_img_state {
@@ -1374,6 +1492,7 @@ index 20db582..1ae1074 100644
 +#define GOODIX55X4_CAL_RETRY_DELAY_MS 150
 +
 +static void retry_calibration(FpDevice *dev, gpointer user_data) {
++  retry_fired(dev);
 +  fpi_ssm_jump_to_state(user_data, SCAN_EMPTY_GET_IMG);
 +}
 +
@@ -1414,12 +1533,12 @@ index 20db582..1ae1074 100644
 +      self->empty_img_valid = TRUE;
 +      self->cal_have_prev = FALSE;
 +      self->cal_attempts = 0;
-+      g_print("Calibration: baseline accepted (stability %.1f)\n", d);
++      fp_dbg("Calibration: baseline accepted (stability %.1f)", d);
 +      fpi_ssm_next_state(ssm);
 +      return;
 +    }
-+    g_print("Calibration: plate not settled (%.1f), retrying - finger still on "
-+            "the sensor?\n", d);
++    fp_dbg("Calibration: plate not settled (%.1f), retrying - finger still on "
++            "the sensor?", d);
 +  }
 +
 +  memcpy(self->cal_prev, candidate, sizeof(self->cal_prev));
@@ -1436,8 +1555,7 @@ index 20db582..1ae1074 100644
 +    return;
 +  }
 +
-+  fpi_device_add_timeout(dev, GOODIX55X4_CAL_RETRY_DELAY_MS, retry_calibration,
-+                         ssm, NULL);
++  schedule_retry(dev, GOODIX55X4_CAL_RETRY_DELAY_MS, retry_calibration, ssm);
 +}
 +/**
 + * @brief Learn this sensor's finger-detect thresholds from an FDT reply.
@@ -1456,7 +1574,7 @@ index 20db582..1ae1074 100644
 +
 +  if (data == NULL ||
 +      len < GOODIX55X4_FDT_REPLY_HDR + GOODIX55X4_FDT_ZONES * 2) {
-+    g_print("FDT: reply too short (%u B), keeping previous thresholds\n", len);
++    fp_dbg("FDT: reply too short (%u B), keeping previous thresholds", len);
 +    return;
 +  }
 +
@@ -1474,10 +1592,13 @@ index 20db582..1ae1074 100644
 +  }
 +  self->fdt_thresholds_valid = TRUE;
 +
-+  g_print("FDT thresholds learned from sensor:");
-+  for (int i = 0; i != GOODIX55X4_FDT_ZONES; ++i)
-+    g_print(" %02x", self->fdt_thresholds[i]);
-+  g_print("\n");
++  {
++    GString *thr = g_string_new(NULL);
++    for (int i = 0; i != GOODIX55X4_FDT_ZONES; ++i)
++      g_string_append_printf(thr, " %02x", self->fdt_thresholds[i]);
++    fp_dbg("FDT thresholds learned from sensor:%s", thr->str);
++    g_string_free(thr, TRUE);
++  }
 +}
 +
 +/**
@@ -1497,7 +1618,7 @@ index 20db582..1ae1074 100644
 +static void check_fdt_baseline(FpDevice *dev, guint8 *data, guint16 len,
 +                               gpointer ssm, GError *err) {
 +  if (err) {
-+    g_print("FDT BASELINE FAILED\n");
++    fp_dbg("FDT BASELINE FAILED");
 +    fpi_ssm_mark_failed(ssm, err);
 +    return;
 +  }
@@ -1510,14 +1631,14 @@ index 20db582..1ae1074 100644
    switch (fpi_ssm_get_cur_state(ssm)) {
  
 +  case SCAN_EMPTY_UPLOAD_CONFIG:
-+    g_print("SCAN_EMPTY: upload config (in TLS)\n");
++    fp_dbg("SCAN_EMPTY: upload config (in TLS)");
 +    goodix_send_upload_config_mcu(dev, goodix_55x4_config,
 +                                  sizeof(goodix_55x4_config), NULL,
 +                                  check_config_upload, ssm);
 +    break;
 +
 +  case SCAN_EMPTY_FDT_BASELINE:
-+    g_print("SCAN_EMPTY: fdt baseline\n");
++    fp_dbg("SCAN_EMPTY: fdt baseline");
 +    // Neutral (0x8000) probe: the reply carries this sensor's measured base,
 +    // from which the real thresholds are derived.
 +    goodix_send_mcu_switch_to_fdt_mode(dev, (guint8 *)fdt_baseline_55X4,
@@ -1528,7 +1649,7 @@ index 20db582..1ae1074 100644
    case SCAN_EMPTY_GET_IMG:
      goodix_tls_read_image(dev, on_scan_empty_img, ssm);
      break;
-@@ -665,23 +1246,50 @@ const guint8 fdt_switch_state_up_55X4[] = {
+@@ -665,26 +1284,53 @@ const guint8 fdt_switch_state_up_55X4[] = {
  
  static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
    FpImageDevice *img_dev = FP_IMAGE_DEVICE(dev);
@@ -1543,19 +1664,20 @@ index 20db582..1ae1074 100644
 +    } else {
 +      scan_empty_img(dev, ssm);
 +    }
-     break;
++    break;
 +  case SCAN_STAGE_LED_ON:
 +    // Light the sensor while it waits for a finger: this is the moment the
 +    // user must be told "touch now", and it is when the vendor driver lights
 +    // it too.
 +    goodix55x4_set_led(dev, TRUE, ssm);
-+    break;
+     break;
 +
    case SCAN_STAGE_SWITCH_TO_FDT_MODE:
-     g_print("SWITCH TO FDT MODE\n");
+-    g_print("SWITCH TO FDT MODE\n");
 -    goodix_send_mcu_switch_to_fdt_mode(
 -        dev, (guint8 *)fdt_switch_state_mode_55X4,
 -        sizeof(fdt_switch_state_mode_55X4), NULL, check_none_cmd, ssm);
++    fp_dbg("SWITCH TO FDT MODE");
 +    if (self->fdt_thresholds_valid) {
 +      guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
 +      build_fdt_payload(self, 0x0d, payload);
@@ -1569,10 +1691,11 @@ index 20db582..1ae1074 100644
      break;
  
    case SCAN_STAGE_SWITCH_TO_FDT_DOWN:
-     g_print("SWITCH TO FDT DOWN\n");
+-    g_print("SWITCH TO FDT DOWN\n");
 -    goodix_send_mcu_switch_to_fdt_down(
 -        dev, (guint8 *)fdt_switch_state_down_55X4,
 -        sizeof(fdt_switch_state_down_55X4), NULL, check_none_cmd, ssm);
++    fp_dbg("SWITCH TO FDT DOWN");
 +    if (self->fdt_thresholds_valid) {
 +      guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
 +      build_fdt_payload(self, 0x0c, payload);
@@ -1585,14 +1708,20 @@ index 20db582..1ae1074 100644
 +    }
      break;
    case SCAN_STAGE_GET_IMG:
-     g_print("SWITCH TO GET IMAGE\n");
-@@ -696,21 +1304,45 @@ static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
+-    g_print("SWITCH TO GET IMAGE\n");
++    fp_dbg("SWITCH TO GET IMAGE");
+     fpi_image_device_report_finger_status(img_dev, TRUE);
+     // Set Sensotr Register first to get valid output
+     // device.write_sensor_register(0x022c, b"\x05\x03")
+@@ -695,22 +1341,46 @@ static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
+     scan_get_img(dev, ssm);
      break;
    case SCAN_STAGE_SWITCH_TO_FDT_MODE2:
-     g_print("SWITCH TO FDT MODE 2\n");
+-    g_print("SWITCH TO FDT MODE 2\n");
 -    goodix_send_mcu_switch_to_fdt_mode(
 -        dev, (guint8 *)fdt_switch_state_mode2_55X4,
 -        sizeof(fdt_switch_state_mode2_55X4), NULL, check_none_cmd, ssm);
++    fp_dbg("SWITCH TO FDT MODE 2");
 +    if (self->fdt_thresholds_valid) {
 +      guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
 +      build_fdt_payload(self, 0x0d, payload);
@@ -1605,10 +1734,11 @@ index 20db582..1ae1074 100644
 +    }
      break;
    case SCAN_STAGE_SWITCH_TO_FDT_UP_NO_REPLY:
-     g_print("SWITCH TO FDT UP NO REPLY\n");
+-    g_print("SWITCH TO FDT UP NO REPLY\n");
 -    goodix_send_mcu_switch_to_fdt_up_no_reply(
 -        dev, (guint8 *)fdt_switch_state_up_55X4,
 -        sizeof(fdt_switch_state_up_55X4), NULL, check_none_cmd, ssm);
++    fp_dbg("SWITCH TO FDT UP NO REPLY");
 +    if (self->fdt_thresholds_valid) {
 +      guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
 +      build_fdt_payload(self, 0x0e, payload);
@@ -1628,7 +1758,7 @@ index 20db582..1ae1074 100644
 +    // Blocks on the device until the finger is actually lifted (the vendor
 +    // driver spends most of its time here). Waiting for lift is also what
 +    // keeps the next calibration baseline free of finger residue.
-+    g_print("SWITCH TO FDT UP (waiting for finger lift)\n");
++    fp_dbg("SWITCH TO FDT UP (waiting for finger lift)");
 +    if (self->fdt_thresholds_valid) {
 +      guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
 +      build_fdt_payload(self, 0x0e, payload);
@@ -1642,8 +1772,40 @@ index 20db582..1ae1074 100644
      break;
    case SCAN_STAGE_SWITCH_TO_FDT_DONE:
      fpi_image_device_report_finger_status(img_dev, FALSE);
-@@ -756,22 +1388,39 @@ static void write_sensor_complete(FpDevice *dev, gpointer user_data,
+@@ -724,16 +1394,16 @@ static void sleep_run_state(FpiSsm *ssm, FpDevice *dev) {
+   switch (fpi_ssm_get_cur_state(ssm)) {
+   case SLEEP_STAGE_SWITCH_TO_SLEEP_MODE:
+     goodix_reset_state(dev);
+-    g_print("SWITCH TO SLEEP MODE\n");
++    fp_dbg("SWITCH TO SLEEP MODE");
+     goodix_send_mcu_switch_to_sleep_mode(dev, 20, check_idle, ssm);
+ 
+     break;
+   case SLEEP_STAGE_SWITCH_TO_SLEEP_MODE_REALTEK:
+-    g_print("SWITCH TO SLEEP MODE REALTEK\n");
++    fp_dbg("SWITCH TO SLEEP MODE REALTEK");
+     goodix_send_mcu_switch_to_sleep_mode_realtek(dev, 0x6c, check_sleep_realtek, ssm);
+     break;
+   case SLEEP_STAGE_DEACTIVATE:
+-    g_print("Deactivated\n");
++    fp_dbg("Deactivated");
+     goodix_reset_state(dev);
+ //    goodix_cancel_receive(dev);
+     GError *error = NULL;
+@@ -754,24 +1424,51 @@ static void write_sensor_complete(FpDevice *dev, gpointer user_data,
+ }
+ 
  static void scan_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
++  FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
++
++  if (error && self->scan_cancelling &&
++      g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
++    // dev_deactivate() stopped this scan while it waited on a retry timer;
++    // the device is already being put to sleep, so there is nothing to report.
++    fp_dbg("scan cancelled by deactivation");
++    g_error_free(error);
++    return;
++  }
    if (error) {
      fp_err("failed to scan: %s (code: %d)", error->message, error->code);
 +    /* Route the failure to fprintd (contrast gate RETRY_CENTER_FINGER,
@@ -1684,7 +1846,7 @@ index 20db582..1ae1074 100644
    fpi_ssm_start(fpi_ssm_new(FP_DEVICE(dev), scan_run_state, SCAN_STAGE_NUM),
                  scan_complete);
  }
-@@ -794,6 +1443,12 @@ static void dev_init(FpImageDevice *img_dev) {
+@@ -794,6 +1491,12 @@ static void dev_init(FpImageDevice *img_dev) {
      return;
    }
  
@@ -1697,7 +1859,7 @@ index 20db582..1ae1074 100644
    fpi_image_device_open_complete(img_dev, NULL);
  }
  
-@@ -801,6 +1456,15 @@ static void dev_deinit(FpImageDevice *img_dev) {
+@@ -801,6 +1504,21 @@ static void dev_deinit(FpImageDevice *img_dev) {
    FpDevice *dev = FP_DEVICE(img_dev);
    GError *error = NULL;
  
@@ -1710,10 +1872,16 @@ index 20db582..1ae1074 100644
 +  goodix_reset_state(dev);
 +  goodix55x4_clear_led(dev);
 +
++  // Deactivation already cancels a parked retry; this only guards a close
++  // that skipped it, so no timer can outlive the device.
++  g_clear_pointer(&FPI_DEVICE_GOODIXTLS55X4(dev)->retry_timeout,
++                  g_source_destroy);
++  FPI_DEVICE_GOODIXTLS55X4(dev)->retry_ssm = NULL;
++
    if (goodix_dev_deinit(dev, &error)) {
      fpi_image_device_close_complete(img_dev, error);
      return;
-@@ -812,6 +1476,10 @@ static void dev_deinit(FpImageDevice *img_dev) {
+@@ -812,6 +1530,10 @@ static void dev_deinit(FpImageDevice *img_dev) {
  static void dev_activate(FpImageDevice *img_dev) {
    FpDevice *dev = FP_DEVICE(img_dev);
  
@@ -1724,16 +1892,68 @@ index 20db582..1ae1074 100644
    fpi_ssm_start(fpi_ssm_new(dev, activate_run_state, ACTIVATE_NUM_STATES),
                  activate_complete);
  }
-@@ -838,7 +1506,7 @@ static void dev_deactivate(FpImageDevice *img_dev) {
+@@ -832,13 +1554,59 @@ static void dev_change_state(FpImageDevice *img_dev,
+ 
+ static void dev_deactivate(FpImageDevice *img_dev) {
+   FpDevice *dev = FP_DEVICE(img_dev);
++  FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
++
++  // A scan parked on a finger-poll or calibration retry would otherwise wake
++  // up during the sleep sequence and send commands over it. Destroy the timer
++  // and finish the parked SSM now. Failing a calibration sub-SSM propagates
++  // to the scan SSM, so scan_complete() sees the cancellation either way.
++  if (self->retry_timeout) {
++    FpiSsm *ssm = self->retry_ssm;
++
++    g_clear_pointer(&self->retry_timeout, g_source_destroy);
++    self->retry_ssm = NULL;
++    self->scan_cancelling = TRUE;
++    fpi_ssm_mark_failed(ssm, g_error_new_literal(G_IO_ERROR,
++                                                 G_IO_ERROR_CANCELLED,
++                                                 "Scan cancelled"));
++    self->scan_cancelling = FALSE;
++  }
++
+   fpi_device_add_timeout(dev, 250, sleep_start, NULL, NULL);
+ }
+ 
  // ---- DEV SECTION END ----
  
  static void fpi_device_goodixtls55x4_init(FpiDeviceGoodixTls55X4 *self) {
 -  self->frames = g_slist_alloc();
 +  self->frames = NULL;
++}
++
++#define GOODIX55X4_BZ3_THRESHOLD_DEFAULT 24
++#define GOODIX55X4_BZ3_THRESHOLD_MIN 12
++#define GOODIX55X4_BZ3_THRESHOLD_MAX 100
++
++// GOODIX55X4_BZ3_THRESHOLD: a whole number in [MIN, MAX], else the default.
++static int goodix55x4_parse_bz3_threshold(const char *env) {
++  int threshold = GOODIX55X4_BZ3_THRESHOLD_DEFAULT;
++
++  if (env && *env) {
++    char *end = NULL;
++    gint64 v;
++
++    errno = 0;
++    v = g_ascii_strtoll(env, &end, 10);
++    if (errno != 0 || end == env || *end != '\0' ||
++        v < GOODIX55X4_BZ3_THRESHOLD_MIN || v > GOODIX55X4_BZ3_THRESHOLD_MAX)
++      fp_warn("GOODIX55X4_BZ3_THRESHOLD=\"%s\" is not a whole number in "
++              "[%d, %d]; using %d",
++              env, GOODIX55X4_BZ3_THRESHOLD_MIN, GOODIX55X4_BZ3_THRESHOLD_MAX,
++              GOODIX55X4_BZ3_THRESHOLD_DEFAULT);
++    else
++      threshold = (int)v;
++  }
++
++  fp_dbg("SIGFM match threshold: %d", threshold);
++  return threshold;
  }
  
  static void
-@@ -855,11 +1523,27 @@ fpi_device_goodixtls55x4_class_init(FpiDeviceGoodixTls55X4Class *class) {
+@@ -855,11 +1623,30 @@ fpi_device_goodixtls55x4_class_init(FpiDeviceGoodixTls55X4Class *class) {
    dev_class->full_name = "Goodix TLS Fingerprint Sensor 55X4";
    dev_class->type = FP_DEVICE_TYPE_USB;
    dev_class->id_table = id_table;
@@ -1743,8 +1963,8 @@ index 20db582..1ae1074 100644
 +  // the covered area. GF3208 field data (2026-10-20): presses either hit a
 +  // stored patch (score 369-141697) or score 0-3, so coverage, not the
 +  // threshold, is the binding constraint. 24 stages with quadrant-sweep
-+  // placement lifted casual true-match from 1/6 to 6/6, impostors 0/17 (max
-+  // score 3); hence 24 baked.
++  // placement lifted casual true-match from 1/6 to 6/6, impostors 0/6 (max
++  // score 0); hence 24 baked.
 +  const char *stages_env = g_getenv ("GOODIX55X4_ENROLL_STAGES");
 +  int stages = (stages_env && *stages_env) ? atoi (stages_env) : 24;
 +  dev_class->nr_enroll_stages = CLAMP (stages, 4, 32);
@@ -1755,12 +1975,15 @@ index 20db582..1ae1074 100644
 +  // Match threshold, env-tunable per unit (GOODIX55X4_BZ3_THRESHOLD). SIGFM's
 +  // score is quartic in matched-minutiae count, so this is effectively a step:
 +  // m>=6 scores ~369+, m<=5 lands at 0-26 on this GF3208 unit. 24 is the
-+  // field-validated pair for the 24-stage default: impostors 0/17 (max 3) vs
-+  // genuine 369-141697, three orders of margin, so the step sits far from both
-+  // distributions. Log scores with G_MESSAGES_DEBUG=all and re-pick per unit
-+  // from the true/impostor distributions; watch false accepts.
-+  const char *bz3_env = g_getenv ("GOODIX55X4_BZ3_THRESHOLD");
-+  img_dev_class->bz3_threshold = (bz3_env && *bz3_env) ? atoi (bz3_env) : 24;
++  // field-validated pair for the 24-stage default: impostors 0/6 (max 0) vs
++  // genuine 369-141697 (the earlier 16-stage run at 24 saw impostors 0/11,
++  // max 3). Small samples from one unit; the margin is wide, not measured as
++  // a rate. Log scores with G_MESSAGES_DEBUG=all and re-pick per unit from the
++  // true/impostor distributions; watch false accepts. Values outside
++  // [12, 100] are rejected: below 12 sits inside the observed impostor/miss
++  // range (0-26 on misses), and a typo must not silently open the matcher.
++  img_dev_class->bz3_threshold =
++      goodix55x4_parse_bz3_threshold(g_getenv("GOODIX55X4_BZ3_THRESHOLD"));
    img_dev_class->algorithm = FPI_DEVICE_ALGO_SIGFM;
    img_dev_class->img_width = GOODIX55X4_WIDTH;
    img_dev_class->img_height = GOODIX55X4_HEIGHT;

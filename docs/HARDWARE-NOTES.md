@@ -384,11 +384,16 @@ one per stage** - verified live (16 and 24 score-line counts).
   // Match threshold, env-tunable per unit (GOODIX55X4_BZ3_THRESHOLD). SIGFM's
   // score is quartic in matched-minutiae count, so this is effectively a
   // step: m>=6 scores ~369+, m<=5 lands at 0-26 on this GF3208 unit. 24 is
-  // the field-validated pair for the 24-stage default above: impostors
-  // 0/17 with max score 3 vs genuine matches 369-141697 ...
-  const char *bz3_env = g_getenv ("GOODIX55X4_BZ3_THRESHOLD");
-  img_dev_class->bz3_threshold = (bz3_env && *bz3_env) ? atoi (bz3_env) : 24;
+  // the field-validated pair for the 24-stage default: impostors 0/6
+  // (max 0) vs genuine 369-141697 (the earlier 16-stage run at 24 saw
+  // impostors 0/11, max 3) ...
+  img_dev_class->bz3_threshold =
+      goodix55x4_parse_bz3_threshold(g_getenv("GOODIX55X4_BZ3_THRESHOLD"));
 ```
+
+`goodix55x4_parse_bz3_threshold()` accepts a whole number in `[12, 100]`;
+anything else logs a warning and falls back to 24. The effective value is
+logged with `fp_dbg`.
 
 Default is **24** (previously upstream's `24 * 3 = 72`, overridden at runtime
 by the drop-in env var; the validated value is now the compiled default and
@@ -480,8 +485,9 @@ Notable properties: threshold/stages are read **once per fprintd
 process start** (class_init) - restart required after env changes; the match
 loop is order-dependent only in latency, not outcome; there is no liveness /
 presentation-attack detection (single static frame, no swipe dynamics); FAR
-margin at the deployed threshold was 0/17 impostor presses with max score 3
-vs genuine >= 369; the post-session sleep (`0x60`/`0x6c`) triggers a
+margin at the deployed configuration (24 stages, threshold 24) was 0/6
+impostor presses with max score 0 vs genuine >= 369 (the earlier 16-stage run
+at threshold 24: 0/11, max 3); the post-session sleep (`0x60`/`0x6c`) triggers a
 disconnect+re-enumerate 1-7 s after deactivation, which races zero-gap
 chained fprintd operations (`libusb -4`) - mitigated by >=5 s gaps between
 consecutive fprintd commands.
@@ -691,7 +697,7 @@ Capture callback, `scan_on_read_img` (`goodix55x4.c:754-850`):
 ```c
 static void scan_on_read_img(FpDevice *dev, guint8 *data, guint16 len,
                              gpointer ssm, GError *err) {
-  g_print("SCAN_ON_READ_IMG\n");
+  fp_dbg("SCAN_ON_READ_IMG");
   if (err) { fpi_ssm_mark_failed(ssm, err); return; }
 
   FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
@@ -708,7 +714,7 @@ static void scan_on_read_img(FpDevice *dev, guint8 *data, guint16 len,
     else
       fp_info("touch threshold overridden to %.0f", self->touch_diff);
   }
-  g_print("Finger-detect poll: diff vs background = %.1f\n", diff);
+  fp_dbg("Finger-detect poll: diff vs background = %.1f", diff);
 
   if (diff < self->touch_diff) {
     if (++self->poll_attempts >= GOODIX55X4_FINGER_DETECT_MAX_ATTEMPTS) {
@@ -750,7 +756,7 @@ Tail of `scan_on_read_img` (`goodix55x4.c:804-849`):
   for (int i = 0; i != GOODIX55X4_FRAME_SIZE; ++i)
     avg[i] = nframes ? acc[i] / nframes : 0;
   g_free(acc);
-  g_print("Averaged %d frames\n", nframes);
+  fp_dbg("Averaged %d frames", nframes);
 
   FpImageDevice *img_dev = FP_IMAGE_DEVICE(dev);
   struct fpi_frame *aframe =
@@ -772,7 +778,7 @@ Tail of `scan_on_read_img` (`goodix55x4.c:804-849`):
   g_slist_free_full(self->frames, g_free);
   self->frames = NULL;
 
-  g_print("Signal IMG Capture\n");
+  fp_dbg("Signal IMG Capture");
   fpi_image_device_image_captured(img_dev, img);   // <- handover
 
   // TRIED AND REVERTED: reporting the finger gone here ... measured 4/6 true

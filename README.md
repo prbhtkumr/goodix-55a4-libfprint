@@ -13,17 +13,22 @@ build harness at `fe27b4812d60b4709d3dfb2b72f1e1f2704ede18`, which in turn
 builds TheWeirdDev's libfprint fork (`55b4-experimental`) at `d1ca62a`, home
 of the Goodix TLS driver family and the SIGFM matcher. On top of that base,
 [`patches/libfprint-55a4-local-fixes.patch`](patches/libfprint-55a4-local-fixes.patch)
-carries the fixes in this repository (11 files, +1203/-167). This is a
+carries the fixes in this repository (11 files, +1332/-189). This is a
 community project extending upstream libfprint Goodix TLS support, informed by
 USB protocol analysis and hardware observation for Linux interoperability.
 
 ## Status
 
 Works as a daily driver: enrol and verify run end-to-end through fprintd/PAM,
-including sensor-side TLS with a provisioned key (see *Install & provision*
-below). USB runtime autosuspend stays enabled, which is the default for this
-device, and the wake-reset fix below keeps sessions working across
-suspend/resume.
+including the sensor's TLS handshake, which needs a one-time key provisioning
+step (see *Install & provision* below; that TLS layer is an interoperability
+requirement, not a security boundary, see *Known behaviour*).
+
+The driver works with USB runtime autosuspend enabled, which is the system
+default for this device: the wake-reset fix below recovers the sensor after a
+suspend/resume cycle. The AUR package additionally keeps the sensor out of
+runtime autosuspend as a precaution, so packaged installs do not hit that
+wedge in the first place.
 
 ## What the patch changes (vs. the pinned fork)
 
@@ -86,29 +91,87 @@ suspend/resume.
     device claimed in ACTIVATING/DEACTIVATING.
   - **Leaks are plugged**: a cancelled read's `GError` and the matcher's
     per-capture sub-print allocation are freed.
+- **Quiet logging and safe cancellation**: per-scan progress goes to the
+  debug log (`G_MESSAGES_DEBUG=all`) instead of the journal, and a scan
+  cancelled while waiting to retry cannot wake up during device sleep.
 - **Tunables**: environment knobs for enrollment stages, match threshold,
   touch-diff and contrast gates (table below). The accuracy-validated values
   ship as baked defaults, leaving the env vars as per-unit overrides.
 
-## Build
+## Install
+
+### Recommended: AUR package (`libfprint-goodix55a4`)
+
+[`packaging/aur/`](packaging/aur/) builds the `libfprint-goodix55a4` package.
+It pins the base fork by full commit, applies this repository's patch, and
+installs a private libfprint under `/usr/lib/libfprint-goodix55a4/`. A systemd
+drop-in points fprintd at it, and a late-sorting hwdb override keeps the
+sensor out of runtime autosuspend (a precaution; the driver also recovers
+without it). The distro's `/usr/lib/libfprint-2.so.2` is left untouched.
+
+```sh
+cd packaging/aur
+makepkg -si
+```
+
+**Scope:** the private library is built with `-Ddrivers=goodixtls55x4`. It is
+for machines where 27c6:55a4 is the fingerprint reader. It does not contain the
+distro's other drivers, so other fingerprint readers will disappear from
+fprintd while this package is active. Do not install it on a machine that needs
+a different reader.
+
+The package does not provision the sensor; the one-time step below is still
+required. See [`packaging/aur/README.md`](packaging/aur/README.md) for upgrade,
+removal, and packaging-maintenance notes.
+
+### One-time sensor provisioning (requires root, either install method)
+
+**Read the upstream provisioning scripts before running them.** They write a
+fixed, publicly-known "whitebox" key blob into the sensor's NVM (slot
+`0xbb010003`) so the sensor accepts the driver's TLS-PSK handshake. The key is
+not device-specific and not derived from anyone's hardware: it has shipped in
+[goodix-fp-dump](https://github.com/goodix-fp-dump) for years. NVM writes
+are permanent, though, so double-check you are on the intended device. The C
+driver never writes keys itself: it only verifies and refuses to activate if
+the expected key is absent.
+
+Then enrol and verify normally:
+
+```sh
+fprintd-enroll
+fprintd-verify
+```
+
+### Alternative: manual build (developers)
+
+Use this to hack on the driver or on a non-Arch system. It builds through the
+[Hydrogell/goodix-27c6-55a4-fingerprint-linux](https://github.com/Hydrogell/goodix-27c6-55a4-fingerprint-linux)
+wrapper, which is third-party code: read its `setup.sh` before running it.
+At the pinned commit that repository ships an LGPL-2.1 `LICENSE` file; this
+repository links to it rather than vendoring it (see [`NOTICE`](NOTICE)).
 
 ```sh
 ./scripts/setup-community.sh
 ```
 
-The script clones the pinned upstream into a colon-free sibling work
-directory (`../gx55a4-work`, override with `GX55A4_WORKROOT`), swaps this
-repo's patch in place of the upstream driver patch, then runs its `setup.sh`
-(which builds the libfprint fork from our patch and clones goodix-fp-dump).
-Arch note: the script aliases
-`opencv5.pc` as `opencv4.pc` locally because the fork's `sigfm/meson.build`
-names the `opencv4` dependency.
+The script clones the pinned wrapper into a colon-free sibling work directory
+(`../gx55a4-work`, override with `GX55A4_WORKROOT`), swaps this repo's patch
+in place of the wrapper's driver patch, then runs its `setup.sh` (which builds
+the libfprint fork from our patch and clones goodix-fp-dump). Arch note: the
+script aliases `opencv5.pc` as `opencv4.pc` locally because the fork's
+`sigfm/meson.build` names the `opencv4` dependency.
 
-Build the library from the resulting tree:
+Rebuild the library from the resulting tree after edits:
 
 ```sh
 ninja -C ../gx55a4-work/goodix-27c6-55a4-fingerprint-linux/work/twd-libfprint/build
 ```
+
+Install the built `libfprint-2.so` where your fprintd loads it and point
+fprintd at it (e.g. an `Environment=LD_LIBRARY_PATH=...` drop-in under
+`/etc/systemd/system/fprintd.service.d/`), then provision as above.
+[`scripts/uninstall-manual-install.sh`](scripts/uninstall-manual-install.sh)
+removes a manual install before switching to the package.
 
 ## Security test suite
 
@@ -125,44 +188,10 @@ ninja -C ../gx55a4-work/goodix-27c6-55a4-fingerprint-linux/work/twd-libfprint/bu
 tests/security/run.sh verify
 ```
 
-## Install & provision (one-time, requires root)
-
-**Read the upstream install/provisioning scripts before running them.** They
-write a fixed, publicly-known "whitebox" key blob into the sensor's NVM (slot
-`0xbb010003`) so the sensor accepts the driver's TLS-PSK handshake. The key is
-not device-specific and not derived from anyone's hardware: it has shipped in
-[goodix-fp-dump](https://github.com/goodix-fp-dump) for years. NVM writes
-are permanent, though, so double-check you are on the intended device. The C
-driver never
-writes keys itself: it only verifies and refuses to activate if the expected
-key is absent.
-
-After installing the built `libfprint-2.so` where your fprintd loads it and
-pointing fprintd at it (e.g. an `Environment=LD_LIBRARY_PATH=...` drop-in under
-`/etc/systemd/system/fprintd.service.d/`), enrol and verify normally:
-
-```sh
-fprintd-enroll
-fprintd-verify
-```
-
-## Packaging (Arch/AUR)
-
-[`packaging/aur/`](packaging/aur/) contains a 55a4-only package skeleton. It
-installs a private libfprint under `/usr/lib/libfprint-goodix55a4/`, selects it
-with a systemd drop-in, adds a late-sorting hwdb override to keep the sensor out
-of runtime autosuspend, and leaves the distro's `/usr/lib/libfprint-2.so.2`
-untouched.
-
-**Scope:** the private library is built with `-Ddrivers=goodixtls55x4`. It is
-for machines where 27c6:55a4 is the fingerprint reader. It does not contain the
-distro's other drivers, so other fingerprint readers will disappear from
-fprintd while this package is active. Do not install it on a machine that needs
-a different reader.
-
-The package does not provision the sensor; the one-time PSK/NVM step above is
-still required. See [`packaging/aur/README.md`](packaging/aur/README.md) for
-install, upgrade, removal, and packaging-maintenance notes.
+After a system OpenCV or OpenSSL update, rebuild the sanitizer tree before
+running the suite (`meson setup --reconfigure build-asan` in the tree, then
+`ninja`). A stale build fails every target with `error while loading shared
+libraries`, which is a build problem, not a test failure.
 
 ## Enrollment guidance (this sensor is small)
 
@@ -173,7 +202,9 @@ rapidly with matching minutiae, the match threshold acts almost like a step
 function: genuine presses that land on a stored patch score in the
 hundreds-to-hundreds-of-thousands, everything else scores 0-26.
 
-Real-world test results (GF3208):
+Real-world test results from a single GF3208 unit. The samples are small
+(6 to 11 presses per cell), so treat them as indicative rather than as
+measured error rates:
 
 | configuration | False Accepts | True Matches |
 |---|---|---|
@@ -193,7 +224,7 @@ Read once per fprintd process start, so restart fprintd after changing.
 | env var | default | meaning |
 |---|---|---|
 | `GOODIX55X4_ENROLL_STAGES` | `24` (clamp 4..32) | enrollment stages (coverage) |
-| `GOODIX55X4_BZ3_THRESHOLD` | `24` | SIGFM match threshold |
+| `GOODIX55X4_BZ3_THRESHOLD` | `24` (whole number 12..100, otherwise 24) | SIGFM match threshold; the effective value is logged with `G_MESSAGES_DEBUG=all` |
 | `GOODIX55X4_TOUCH_DIFF` | `300` | mean abs diff from baseline to accept a frame as a touch |
 | `GOODIX55X4_MIN_CONTRAST` | `0.0` (disabled) | min ridge-contrast stddev; the stddev is printed per capture (`G_MESSAGES_DEBUG=all`) to calibrate the floor |
 
@@ -208,6 +239,12 @@ Read once per fprintd process start, so restart fprintd after changing.
 - No liveness/presentation-attack detection: single static frame, no swipe
   dynamics. Do not use as your sole authentication factor in hostile
   environments.
+- The host-to-sensor TLS session is not a security boundary. The sensor's key
+  is the public "whitebox" value every provisioned unit shares, and the host
+  side of the handshake uses a fixed all-zero PSK (see
+  [`docs/HARDWARE-NOTES.md`](docs/HARDWARE-NOTES.md)). It exists because the
+  firmware refuses to return images without it; it does not protect image
+  data from anyone who can observe or impersonate the USB device.
 
 ## FAQ
 

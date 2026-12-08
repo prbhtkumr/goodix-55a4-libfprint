@@ -1,7 +1,7 @@
 # Maintainer: Prabhat Kumar <hi@prbhtkumr.xyz>
 pkgname=libfprint-goodix55a4
 pkgver=1.94.6
-pkgrel=2
+pkgrel=3
 pkgdesc="Private libfprint build for the Goodix 27c6:55a4 fingerprint sensor (55a4-only)"
 arch=('x86_64')
 url="https://github.com/prbhtkumr/goodix-55a4-libfprint"
@@ -12,7 +12,7 @@ conflicts=('libfprint-goodixtls55x4' 'libfprint-goodix55a4-git')
 install="$pkgname.install"
 # Keep this patch in sync with ../../patches/libfprint-55a4-local-fixes.patch
 # and bump pkgrel when it changes.
-source=("git+https://github.com/TheWeirdDev/libfprint.git#commit=d1ca62a"
+source=("git+https://github.com/TheWeirdDev/libfprint.git#commit=d1ca62a801aa565e67d1a2a47aaa7a33232b7990"
         "libfprint-55a4-local-fixes.patch"
         "50-goodix55a4.conf"
         "99-goodix55a4-autosuspend.hwdb"
@@ -20,12 +20,12 @@ source=("git+https://github.com/TheWeirdDev/libfprint.git#commit=d1ca62a"
         "LICENSE"
         "NOTICE")
 sha256sums=('SKIP'
-            '39aea2ffeab183e792838e24f16ea25530e17aece273bd3864f22b4abf736bac'
+            '63ea1c4af12efb097b98ac1ecd317e8950e3be0658a5a5ce553d77497f998235'
             '03c796d951e80fc5b7b5d17f709441725a9cc381097e961f21c4000e1b0a2343'
             'a0a9d078dc8c894b60316fddb74379c5709c14d30ec8dd48c787f0511928a7a3'
             '38b208129d7e7088d17efe5ae17af305261261314ca108be5b3da9ea53af8d83'
             '5df07007198989c622f5d41de8d703e7bef3d0e79d62e24332ee739a452af62a'
-            'fdfdd69053b4a57d84ee43e3fb4e2409608aa11d7c7f66200af80ddc0097c3fc')
+            'c467c4c3fbdc4b13ec8bca25d1b8273c2c36ba7c87e25c13a22af674340d83c0')
 
 prepare() {
   cd libfprint

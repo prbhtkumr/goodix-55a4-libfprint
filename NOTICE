@@ -22,8 +22,8 @@ patch itself; the patch applies on top of the pinned sources listed below.
    Copyright (c) 2022 Natasha England-Elbro <ashenglandelbro@protonmail.com>
    License: LGPL-2.1-or-later
 
-3. libfprint core (unmodified dependency; the patch touches fp-print.c,
-   fp-image.c, fp-image-device.c/.h only where noted in the patch itself)
+3. libfprint core (the patch touches fp-image.c, fp-print.c, fpi-print.c
+   and fprint-list-udev-hwdb.c only where noted in the patch itself)
    License: LGPL-2.1-or-later
 
 4. goodix-fp-dump (github.com/goodix-fp-dump/goodix-fp-dump)
@@ -45,8 +45,8 @@ patch itself; the patch applies on top of the pinned sources listed below.
 7. Hydrogell/goodix-27c6-55a4-fingerprint-linux (github.com/Hydrogell)
    Used for: the pinned build harness (setup.sh) and community protocol
    documentation, which this repository links to rather than vendors
-   (no license stated upstream; all rights remain with its author).
-   Respect upstream's terms.
+   License: LGPL-2.1 (LICENSE file in that repository at the pinned
+   commit fe27b4812d60b4709d3dfb2b72f1e1f2704ede18).
 
 8. OpenCV (SIFT feature extraction, BFMatcher)
    License: Apache-2.0 (system dependency, not redistributed here)
