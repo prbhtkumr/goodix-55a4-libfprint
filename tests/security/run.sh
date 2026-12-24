@@ -106,6 +106,9 @@ do_build() {
   $CC $SAN $GTLS_CFLAGS -c "$DRV/goodixtls.c" -o "$OUT/obj/goodixtls.o"
   $CC $SAN $GP_CFLAGS -c "$DRV/goodix_proto.c" -o "$OUT/obj/goodix_proto.o"
   $CXX $SAN $SIG_CFLAGS -c "$TREE/libfprint/sigfm/sigfm.cpp" -o "$OUT/obj/sigfm.o"
+  # Coverage-instrumented SIGFM TU for F3 so libFuzzer observes branches
+  # inside sigfm_deserialize_binary() and sigfm_match_score(), not just the harness.
+  $CXX $SAN -fsanitize=fuzzer-no-link $SIG_CFLAGS -c "$TREE/libfprint/sigfm/sigfm.cpp" -o "$OUT/obj/sigfm_fuzz.o"
 
   echo "== linking harnesses =="
   # F1: image-ingest guard. TU includes goodix55x4.c; needs the other
@@ -119,7 +122,7 @@ do_build() {
       $FP_LIB $GLIB_LIBS $OCV_LIBS -lstdc++ -o "$OUT/bin/fuzz_goodix_usb"
   # F3: SIGFM print blob (C++, no libfprint dependency).
   $CXX $SAN -fsanitize=fuzzer $SIG_CFLAGS "$SRC/fuzz_sigfm_blob.cpp" \
-      "$OUT/obj/sigfm.o" $OCV_LIBS -o "$OUT/bin/fuzz_sigfm_blob"
+      "$OUT/obj/sigfm_fuzz.o" $OCV_LIBS -o "$OUT/bin/fuzz_sigfm_blob"
   # F4: TLS error conversion (deterministic).
   $CC $SAN $GTLS_CFLAGS "$SRC/test_err_from_ssl.c" \
       "$OUT/obj/sigfm.o" $FP_LIB $GLIB_LIBS $OCV_LIBS -lstdc++ -o "$OUT/bin/test_err_from_ssl"
@@ -134,6 +137,11 @@ do_build() {
   $CC $SAN $GF_CFLAGS "$SRC/test_receive_teardown.c" \
       "$OUT/obj/goodixtls.o" "$OUT/obj/goodix_proto.o" "$OUT/obj/sigfm.o" \
       $FP_LIB $GLIB_LIBS $OCV_LIBS -lstdc++ -o "$OUT/bin/test_receive_teardown"
+  # F7: TLS socket deadlines, partial-init teardown, protocol length==0
+  # guard, and truncated stored-print deserialization (deterministic).
+  $CC $SAN $GTLS_CFLAGS "$SRC/test_tls_and_lifecycle.c" \
+      "$OUT/obj/goodix_proto.o" "$OUT/obj/sigfm.o" \
+      $FP_LIB $GLIB_LIBS $OCV_LIBS -lstdc++ -o "$OUT/bin/test_tls_and_lifecycle"
   echo "== build OK =="
 }
 
@@ -225,6 +233,10 @@ do_verify() {
   echo "== F6 disconnect-teardown receive state =="
   "$OUT/bin/test_receive_teardown" >"$OUT/logs/f6.verify" 2>&1 \
     && echo "  PASS" || { echo "  FAIL (see $OUT/logs/f6.verify)"; fail=1; }
+
+  echo "== F7 TLS deadlines, protocol length==0, truncated print =="
+  "$OUT/bin/test_tls_and_lifecycle" >"$OUT/logs/f7.verify" 2>&1 \
+    && echo "  PASS" || { echo "  FAIL (see $OUT/logs/f7.verify)"; fail=1; }
 
   echo "== F1 fuzz: image ingest =="
   ASAN_OPTIONS=detect_leaks=0 "$OUT/bin/fuzz_image_ingest" "$OUT/corpus-image" \

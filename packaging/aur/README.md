@@ -35,8 +35,8 @@ not take effect immediately.
 
 If you previously installed manually, remove the old drop-in
 `/etc/systemd/system/fprintd.service.d/10-goodix55a4.conf`. The package's
-`ExecStart` selects the packaged library, but the old drop-in can still set
-`G_MESSAGES_DEBUG=all` and point at `/opt`.
+`ExecStart` already selects the packaged library, but the old drop-in can still
+leave `G_MESSAGES_DEBUG=all` enabled.
 
 ## One-time sensor provisioning
 

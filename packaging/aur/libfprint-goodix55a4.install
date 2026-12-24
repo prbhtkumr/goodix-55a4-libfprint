@@ -17,6 +17,19 @@ EOF
   fi
 }
 
+warn_old_manual_dropin() {
+  if [ -f /etc/systemd/system/fprintd.service.d/10-goodix55a4.conf ]; then
+    cat <<'EOF'
+
+WARNING: an old manual drop-in exists at
+  /etc/systemd/system/fprintd.service.d/10-goodix55a4.conf
+The package's ExecStart already selects the packaged library, but the old file
+can still leave G_MESSAGES_DEBUG=all enabled. Remove it and run:
+  sudo systemctl daemon-reload && sudo systemctl try-restart fprintd.service
+EOF
+  fi
+}
+
 post_install() {
   systemd-hwdb update >/dev/null 2>&1 || true
   systemctl daemon-reload || true
@@ -39,16 +52,7 @@ If fprintd-verify fails with "Device was already claimed", run:
 This is a known fprintd issue, not a driver failure.
 EOF
 
-  if [ -f /etc/systemd/system/fprintd.service.d/10-goodix55a4.conf ]; then
-    cat <<'EOF'
-
-WARNING: an old manual drop-in exists at
-  /etc/systemd/system/fprintd.service.d/10-goodix55a4.conf
-The package's ExecStart selects the packaged library, but the old file can
-still enable G_MESSAGES_DEBUG=all or point at /opt. Remove it and run:
-  sudo systemctl daemon-reload && sudo systemctl try-restart fprintd.service
-EOF
-  fi
+  warn_old_manual_dropin
 }
 
 post_upgrade() {
@@ -57,6 +61,7 @@ post_upgrade() {
   systemctl reset-failed fprintd.service >/dev/null 2>&1 || true
   systemctl try-restart fprintd.service >/dev/null 2>&1 || true
   check_private_lib
+  warn_old_manual_dropin
 }
 
 pre_remove() {

@@ -12,11 +12,12 @@ the same sources the production library is built from.
 | target | covers | invariant |
 | ------ | ------ | --------- |
 | `fuzz_image_ingest.c` (F1) | `scan_on_read_img()` / `on_scan_empty_img()` - the sensor controls the TLS plaintext length | payloads shorter than `GOODIX55X4_RAW_FRAME_SIZE` must be rejected by the short-image guard (no OOB read in `decode_frame`); full-size payloads must not trip the guard |
-| `fuzz_goodix_usb.c` (F2) | two-chunk reassembly cap, dispatch (incl. the `TLS_DATA` 9-byte header strip), 7 receive parsers, `goodix_decode_protocol()` length arithmetic | reassembled payload never exceeds `GOODIX_MAX_RECV_BUF_SIZE`; no parser reads out of bounds; `payload_len` invariants hold |
+| `fuzz_goodix_usb.c` (F2) | two-chunk reassembly cap, dispatch (incl. the `TLS_DATA` 9-byte header strip), 7 receive parsers, `goodix_decode_protocol()` length arithmetic | reassembled payload never exceeds `GOODIX_EP_IN_MAX_BUF_SIZE`; no parser reads out of bounds; `payload_len` invariants hold |
 | `fuzz_sigfm_blob.cpp` (F3) | `sigfm_deserialize_binary()` - every stored print is deserialized on verify | malformed blobs return `NULL` (no exception crosses the C ABI, no OOB read, no attacker-sized allocation); valid blobs survive a reserialize round trip |
 | `test_err_from_ssl.c` (F4) | `err_from_ssl()` - every TLS failure | empty and populated OpenSSL error queues both produce a valid GLib error (registered domain, g_malloc'd message) |
 | `test_print_image_ownership.cpp` (F5) | `fpi_print_add_from_image()` <-> `fp_image_finalize` `SigfmImgInfo` ownership - every print/image teardown order | exactly one owner frees the info: an image added to a print hands it over (ownership steal), images never added free it themselves; three teardown orders (production, reversed, never-attached) run leak- and double-free-free |
-| `test_receive_teardown.c` (F6) | `goodix_dev_deinit()` / `goodix_receive_data_cb()` - close vs straggler bulk-IN completions | after close no receive state survives (buffer NULL, length 0, inited/read_pending cleared); a late completion is dropped before reassembly; direct late entry into `goodix_receive_pack()` stays bounded |
+| `test_receive_teardown.c` (F6) | `goodix_dev_deinit()` / `goodix_receive_data_cb()` - close vs straggler bulk-IN completions and close+reopen session-generation isolation | after close no receive state or cancellable survives (buffer NULL, length 0, inited/read_pending cleared); late completions from closed or prior sessions are dropped before touching `read_pending` or reassembly |
+| `test_tls_and_lifecycle.c` (F7) | `goodix_tls_server_init()` / `goodix_tls_server_deinit()`, `goodix_decode_protocol()`, `fp_print_deserialize()` | TLS sockets configure `SO_RCVTIMEO`/`SO_SNDTIMEO`, partial-init teardown is safe, `protocol->length == 0` is rejected, and `<= 3`-byte stored prints return `NULL` + `GError` instead of aborting |
 
 ## Running
 

@@ -31,6 +31,9 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     int outlen = 0;
     unsigned char *buf = sigfm_serialize_binary(info, &outlen);
     free(buf); // copy_buffer() allocates with malloc()
+    if (info->keypoints.size() <= 64) {
+      (void)sigfm_match_score(info, info);
+    }
     sigfm_free_info(info);
   }
   return 0;
@@ -63,16 +66,33 @@ extern "C" int LLVMFuzzerInitialize(int *argc, char ***argv) {
     write_seed(dir, "seed-empty.bin", b, n);
     free(b);
 
-    // Seed B: a template extracted from a deterministic synthetic image
-    // (SIFT finds corners in this pattern), so vectors/Mat carry content.
+    // Seed B: a template extracted from a deterministic high-contrast synthetic
+    // image (multi-scale checkerboard + blobs so SIFT extracts real keypoints
+    // and descriptors), ensuring the corpus exercises populated vectors/Mat.
     const int w = 108, h = 88;
-    std::vector<SfmPix> img((size_t)w * h);
-    for (int y = 0; y < h; y++)
-      for (int x = 0; x < w; x++)
-        img[(size_t)y * w + x] = (SfmPix)(((x * 13 + y * 7) % 64) * 4);
+    std::vector<SfmPix> img((size_t)w * h, 16);
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) {
+        int c1 = ((x / 8) + (y / 8)) & 1;
+        int c2 = ((x / 17) ^ (y / 13)) & 1;
+        int dx = (x % 20) - 10;
+        int dy = (y % 20) - 10;
+        int blob = (dx * dx + dy * dy < 25) ? 1 : 0;
+        int val = (c1 ? 220 : 25) + (c2 ? 20 : -15) + (blob ? 30 : 0);
+        if (val < 0) val = 0;
+        if (val > 255) val = 255;
+        img[(size_t)y * w + x] = (SfmPix)val;
+      }
+    }
 
     SigfmImgInfo *info = sigfm_extract(img.data(), w, h);
     if (info) {
+      // Keep the seed compact (<= 24 keypoints) so libFuzzer mutates quickly
+      // while still covering populated keypoints, descriptors, and matcher.
+      if (info->keypoints.size() > 24 && info->descriptors.rows > 24) {
+        info->keypoints.resize(24);
+        info->descriptors = info->descriptors.rowRange(0, 24).clone();
+      }
       n = 0;
       b = sigfm_serialize_binary(info, &n);
       write_seed(dir, "seed-extracted.bin", b, n);

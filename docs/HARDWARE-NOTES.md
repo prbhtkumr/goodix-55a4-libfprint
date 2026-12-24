@@ -57,7 +57,7 @@ and every one completes through libfprint's
 
 | hook | function | behavior |
 |---|---|---|
-| `img_open` | `dev_init` (1282) | `goodix_dev_init()` resets base private state, allocates `transfer_cancel_tkn`, `g_usb_device_claim_interface(0)`; force-sends LED-off (`goodix55x4_clear_led`); `fpi_image_device_open_complete()`. |
+| `img_open` | `dev_init` (1282) | `goodix_dev_init()` resets base private state, allocates `transfer_cancel_tkn`, `g_usb_device_claim_interface(0)` (rolling back on failure); resets `led_state` to `UNKNOWN` (no open-time LED write so activation's state-0 NOP owns the command slot); `fpi_image_device_open_complete()`. |
 | `activate` | `dev_activate` (1323) | starts the **activate SSM** (`activate_run_state`, sec 2.3); on success `activate_complete` chains `goodix_tls()` (TLS handshake, sec 2.4) and only then `fpi_image_device_activate_complete()`. |
 | `change_state` | `dev_change_state` (1330) | handles `FPI_IMAGE_DEVICE_STATE_AWAIT_FINGER_ON` -> `scan_start()` (scan SSM, sec 3.3); all other states ignored (finger-off is driven from inside the scan SSM). |
 | `deactivate` | `dev_deactivate` (1344) | `fpi_device_add_timeout(250 ms)` -> **sleep SSM** (0x60 -> 0x92/`0x6c` -> TLS shutdown + `fpi_image_device_deactivate_complete`). The 250 ms delay lets the current scan settle first. |
@@ -181,7 +181,7 @@ count.
 | 2 | `ACTIVATE_ENABLE_CHIP` | `ENABLE_CHIP 0x96` | `{enable=1}`, reply=FALSE (ACK only) | `check_none` |
 | 3 | `ACTIVATE_NOP` | `NOP 0x00` | as above | `check_none` |
 | 4 | `ACTIVATE_CHECK_FW_VER` | `FIRMWARE_VERSION 0xa8` | 1 B, reply=TRUE | reply = NUL-terminated string; accepted iff prefix `GF32` **and** contains `_RTSEC_APP_100` (observed `GF3208/GF3268_RTSEC_APP_10063`; loose regex = goodix-fp-dump's `VALID_FIRMWARE`, `check_firmware_version`) |
-| 5 | `ACTIVATE_CHECK_PSK` | `PRESET_PSK_READ 0xe4` | `{flags le32=0xbb020007, length le32=0}` (8 B, byte-exact pyusb variant), reply=TRUE | reply: status + `{flags,length,offset}` + 32 B key; **flags == `0xbb020007`**, **len == 32**, key **== `goodix_55x4_psk_0`** (`81 b8 ff 49 ...`, `goodix55x4.h:33`); failure => activation aborts (`check_preset_psk_read`). The C driver never writes this key - see sec 5 (`provision_psk.py`, slot `0xbb010003`, one-time). |
+| 5 | `ACTIVATE_CHECK_PSK` | `PRESET_PSK_READ 0xe4` | `{flags le32=0xbb020007, length le32=0}` (8 B, byte-exact pyusb variant), reply=TRUE | reply: status (1 B) + `{flags,length}` (8 B) + 32 B key (total 41 B; data starts at byte 9); **flags == `0xbb020007`**, **len == 32**, key **== `goodix_55x4_psk_0`** (`81 b8 ff 49 ...`, `goodix55x4.h:33`); failure => activation aborts (`check_preset_psk_read`). The C driver never writes this key - see sec 5 (`provision_psk.py`, slot `0xbb010003`, one-time). |
 | 6 | `ACTIVATE_RESET` | `RESET 0xa2` | `{reset_sensor=1, soft_reset_mcu=1, sleep_time=20}` | reply: status byte + LE u16 reset number **== 1024** (`GOODIX_55X4_RESET_NUMBER`, `check_reset`) |
 | 7 | `ACTIVATE_SET_MCU_IDLE` | `MCU_SWITCH_TO_IDLE_MODE 0x70` | `{sleep_time=20}`, reply=FALSE (ACK only) | `check_idle` |
 | 8 | `ACTIVATE_SET_MCU_CONFIG` | `UPLOAD_CONFIG_MCU 0x90` | `goodix_55x4_config` - 256-byte vendor blob, tail `...0x9a,0x69` | success reply via `goodix_receive_success` (2 B, nonzero = success) |
