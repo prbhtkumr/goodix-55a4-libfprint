@@ -45,7 +45,7 @@ sensor's NVM. If the sensor was not provisioned before, activation fails.
 Provisioning writes NVM permanently; read the upstream instructions and do it
 only on the intended device:
 
-<https://github.com/goodix-fp-dump/goodix-fp-dump>
+<https://github.com/goodix-fp-linux-dev/goodix-fp-dump>
 
 The package does not run provisioning automatically and does not write keys.
 

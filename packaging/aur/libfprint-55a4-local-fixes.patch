@@ -1,5 +1,5 @@
 diff --git a/libfprint/drivers/goodixtls/goodix.c b/libfprint/drivers/goodixtls/goodix.c
-index 417a37c..f7f0347 100644
+index 417a37c..4fd8011 100644
 --- a/libfprint/drivers/goodixtls/goodix.c
 +++ b/libfprint/drivers/goodixtls/goodix.c
 @@ -56,6 +56,22 @@ typedef struct
@@ -670,7 +670,7 @@ index 417a37c..f7f0347 100644
  }
  
  gboolean
-@@ -1322,14 +1533,35 @@ goodix_dev_deinit (FpDevice *dev, GError **error)
+@@ -1322,14 +1533,34 @@ goodix_dev_deinit (FpDevice *dev, GError **error)
    FpiDeviceGoodixTlsPrivate *priv =
      fpi_device_goodixtls_get_instance_private (self);
  
@@ -699,8 +699,7 @@ index 417a37c..f7f0347 100644
 +  priv->read_pending = FALSE;
 +  if (priv->transfer_cancel_tkn)
 +    {
-+      if (priv->transfer_cancel_tkn)
-+    g_cancellable_cancel (priv->transfer_cancel_tkn);
++      g_cancellable_cancel (priv->transfer_cancel_tkn);
 +      g_clear_object (&priv->transfer_cancel_tkn);
 +    }
    goodix_shutdown_tls (dev, error);
@@ -711,7 +710,7 @@ index 417a37c..f7f0347 100644
  
    return g_usb_device_release_interface (fpi_device_get_usb_device (dev),
                                           class->interface, 0, error);
-@@ -1350,10 +1582,18 @@ goodix_read_tls (FpDevice *dev, GoodixTlsCallback callback,
+@@ -1350,10 +1581,18 @@ goodix_read_tls (FpDevice *dev, GoodixTlsCallback callback,
    FpiDeviceGoodixTls *self = FPI_DEVICE_GOODIXTLS (dev);
    FpiDeviceGoodixTlsPrivate *priv =
      fpi_device_goodixtls_get_instance_private (self);
@@ -730,7 +729,7 @@ index 417a37c..f7f0347 100644
  }
  
  enum tls_states {
-@@ -1362,6 +1602,38 @@ enum tls_states {
+@@ -1362,6 +1601,38 @@ enum tls_states {
    TLS_NUM_STATES,
  };
  
@@ -769,7 +768,7 @@ index 417a37c..f7f0347 100644
  static void
  on_goodix_tls_server_ready (GoodixTlsServer *server, GError *err,
                              gpointer dev)
-@@ -1369,6 +1641,7 @@ on_goodix_tls_server_ready (GoodixTlsServer *server, GError *err,
+@@ -1369,6 +1640,7 @@ on_goodix_tls_server_ready (GoodixTlsServer *server, GError *err,
    if (err)
      {
        fp_err ("server ready failed: %s", err->message);
@@ -777,7 +776,7 @@ index 417a37c..f7f0347 100644
        return;
      }
    fp_dbg ("TLS connection ready");
-@@ -1419,20 +1692,39 @@ static void
+@@ -1419,20 +1691,39 @@ static void
  on_tls_successfully_established (FpDevice *dev, gpointer user_data,
                                   GError *error)
  {
@@ -826,7 +825,7 @@ index 417a37c..f7f0347 100644
    goodix_send_tls_successfully_established (
      dev, on_tls_successfully_established, NULL);
  }
-@@ -1450,11 +1742,11 @@ tls_handshake_run (FpiSsm *ssm, FpDevice *dev)
+@@ -1450,11 +1741,11 @@ tls_handshake_run (FpiSsm *ssm, FpDevice *dev)
      {
        guint8 buff[1024];
        int size = goodix_tls_client_recv (priv->tls_hop, buff, sizeof (buff));
@@ -841,7 +840,7 @@ index 417a37c..f7f0347 100644
            return;
          }
        GError *err = NULL;
-@@ -1476,11 +1768,11 @@ tls_handshake_run (FpiSsm *ssm, FpDevice *dev)
+@@ -1476,11 +1767,11 @@ tls_handshake_run (FpiSsm *ssm, FpDevice *dev)
        fp_dbg ("Reading to proxy back");
        guint8 buff[1024];
        int size = goodix_tls_client_recv (priv->tls_hop, buff, sizeof (buff));
@@ -856,7 +855,7 @@ index 417a37c..f7f0347 100644
  
            return;
          }
-@@ -1490,6 +1782,12 @@ tls_handshake_run (FpiSsm *ssm, FpDevice *dev)
+@@ -1490,6 +1781,12 @@ tls_handshake_run (FpiSsm *ssm, FpDevice *dev)
            fpi_ssm_mark_failed (ssm, err);
            return;
          }
@@ -869,7 +868,7 @@ index 417a37c..f7f0347 100644
        fpi_ssm_next_state (ssm);
      }
  }
-@@ -1509,14 +1807,21 @@ on_goodix_request_tls_connection (FpDevice *dev, guint8 *data,
+@@ -1509,14 +1806,21 @@ on_goodix_request_tls_connection (FpDevice *dev, guint8 *data,
    if (error)
      {
        fp_err ("failed to get tls handshake: %s", error->message);
@@ -893,7 +892,7 @@ index 417a37c..f7f0347 100644
  
    do_tls_handshake (dev);
  }
-@@ -1548,10 +1853,10 @@ goodix_tls (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
+@@ -1548,10 +1852,10 @@ goodix_tls (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
    FpiDeviceGoodixTlsPrivate *priv =
      fpi_device_goodixtls_get_instance_private (self);
    g_assert (priv->tls_hop == NULL);
@@ -906,7 +905,7 @@ index 417a37c..f7f0347 100644
    priv->tls_ready_callback->callback = G_CALLBACK (callback);
    priv->tls_ready_callback->user_data = user_data;
    GoodixTlsServer *s = priv->tls_hop;
-@@ -1562,6 +1867,9 @@ goodix_tls (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
+@@ -1562,6 +1866,9 @@ goodix_tls (FpDevice *dev, GoodixNoneCallback callback, gpointer user_data)
      {
        fp_err ("failed to init tls server, error: %s, code: %d", err->message,
                err->code);
@@ -916,7 +915,7 @@ index 417a37c..f7f0347 100644
        return;
      }
  
-@@ -1589,34 +1897,40 @@ goodix_tls_ready_image_handler (FpDevice *dev, guint8 *data,
+@@ -1589,34 +1896,40 @@ goodix_tls_ready_image_handler (FpDevice *dev, guint8 *data,
                                  guint16 length, gpointer user_data,
                                  GError *error)
  {
@@ -972,7 +971,7 @@ index 417a37c..f7f0347 100644
  }
  
  void
-@@ -1624,7 +1938,7 @@ goodix_tls_read_image (FpDevice *dev, GoodixImageCallback callback,
+@@ -1624,7 +1937,7 @@ goodix_tls_read_image (FpDevice *dev, GoodixImageCallback callback,
                         gpointer user_data)
  {
    g_assert (callback);
@@ -982,7 +981,7 @@ index 417a37c..f7f0347 100644
    cb_info->callback = G_CALLBACK (callback);
    cb_info->user_data = user_data;
 diff --git a/libfprint/drivers/goodixtls/goodix55x4.c b/libfprint/drivers/goodixtls/goodix55x4.c
-index 20db582..f896f0a 100644
+index 20db582..10df08b 100644
 --- a/libfprint/drivers/goodixtls/goodix55x4.c
 +++ b/libfprint/drivers/goodixtls/goodix55x4.c
 @@ -51,16 +51,134 @@
@@ -1541,7 +1540,7 @@ index 20db582..f896f0a 100644
    }
  }
  
-@@ -480,72 +828,208 @@ postprocess_frame(Goodix55X4Pix frame[GOODIX55X4_FRAME_SIZE],
+@@ -480,72 +828,232 @@ postprocess_frame(Goodix55X4Pix frame[GOODIX55X4_FRAME_SIZE],
    return sum != 0;
  }
  
@@ -1629,6 +1628,32 @@ index 20db582..f896f0a 100644
 +  fpi_ssm_jump_to_state(ssm, SCAN_STAGE_SWITCH_TO_FDT_MODE);
 +}
 +
++static void scan_fail_retry(FpDevice *dev, FpiSsm *ssm, FpDeviceRetry retry) {
++  FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
++
++  // Drop any frame buffered for this rejected attempt without invalidating the
++  // activation's calibration baseline (empty_img_valid).
++  if (self->frames) {
++    g_slist_free_full(self->frames, g_free);
++    self->frames = NULL;
++  }
++  self->poll_attempts = 0;
++
++  if (fpi_device_get_current_action(dev) == FPI_DEVICE_ACTION_ENROLL) {
++    // During enroll, fpi_image_device_retry_scan() reports the retry and moves
++    // FpImageDevice to AWAIT_FINGER_OFF without deactivating. Stay in the scan
++    // SSM so FDT_MODE2 -> FDT_UP -> FDT_DONE waits for lift and reports
++    // finger-off, letting libfprint re-enter AWAIT_FINGER_ON cleanly.
++    fpi_image_device_retry_scan(FP_IMAGE_DEVICE(dev), retry);
++    fpi_ssm_next_state(ssm);
++    return;
++  }
++
++  // For VERIFY / IDENTIFY / CAPTURE, scan_complete() calls
++  // fpi_image_device_retry_scan(), which deactivates the device immediately.
++  fpi_ssm_mark_failed(ssm, fpi_device_retry_new(retry));
++}
++
  static void scan_on_read_img(FpDevice *dev, guint8 *data, guint16 len,
                               gpointer ssm, GError *err) {
 -  g_print("SCAN_ON_READ_IMG\n");
@@ -1682,8 +1707,7 @@ index 20db582..f896f0a 100644
 -    frame_processing_info pinfo = {.dev = self, .frames = &frames};
 +  if (diff < self->touch_diff) {
 +    if (++self->poll_attempts >= GOODIX55X4_FINGER_DETECT_MAX_ATTEMPTS) {
-+      fpi_ssm_mark_failed(ssm,
-+                         fpi_device_retry_new(FP_DEVICE_RETRY_GENERAL));
++      scan_fail_retry(dev, ssm, FP_DEVICE_RETRY_GENERAL);
 +      return;
 +    }
  
@@ -1745,8 +1769,8 @@ index 20db582..f896f0a 100644
 +  // proves the plate mean moved; a sweaty finger clears it with no ridge
 +  // modulation, SIFT finds too few keypoints, and the press false-rejects.
 +  // Lazy init like touch_diff; 0 keeps the gate off (calibration notes at the
-+  // define). The retry reuses the touch-detect mark_failed channel so SSM
-+  // teardown (incl. self->frames via goodix55X4_reset_state) stays in one place.
++  // define). scan_fail_retry() drops self->frames and keeps enroll scans on
++  // the FDT-up lift path so libfprint can re-enter AWAIT_FINGER_ON.
 +  if (G_UNLIKELY(self->min_contrast <= 0.0)) {
 +    const gchar *env = g_getenv("GOODIX55X4_MIN_CONTRAST");
 +    self->min_contrast = env ? g_ascii_strtod(env, NULL)
@@ -1760,8 +1784,7 @@ index 20db582..f896f0a 100644
 +          self->min_contrast);
 +  if (self->min_contrast > 0.0 && contrast < self->min_contrast) {
 +    g_free(aframe);
-+    fpi_ssm_mark_failed(ssm,
-+                        fpi_device_retry_new(FP_DEVICE_RETRY_CENTER_FINGER));
++    scan_fail_retry(dev, ssm, FP_DEVICE_RETRY_CENTER_FINGER);
 +    return;
    }
 +
@@ -1792,7 +1815,7 @@ index 20db582..f896f0a 100644
  }
  
  gboolean save_image_to_pgm2(guchar *data, const char *path) {
-@@ -607,28 +1091,183 @@ gboolean save_image_to_pgm(FpImage *img, const char *path) {
+@@ -607,28 +1115,183 @@ gboolean save_image_to_pgm(FpImage *img, const char *path) {
  }
  
  enum scan_empty_img_state {
@@ -1980,7 +2003,7 @@ index 20db582..f896f0a 100644
    case SCAN_EMPTY_GET_IMG:
      goodix_tls_read_image(dev, on_scan_empty_img, ssm);
      break;
-@@ -665,26 +1304,53 @@ const guint8 fdt_switch_state_up_55X4[] = {
+@@ -665,26 +1328,53 @@ const guint8 fdt_switch_state_up_55X4[] = {
  
  static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
    FpImageDevice *img_dev = FP_IMAGE_DEVICE(dev);
@@ -2044,7 +2067,7 @@ index 20db582..f896f0a 100644
      fpi_image_device_report_finger_status(img_dev, TRUE);
      // Set Sensotr Register first to get valid output
      // device.write_sensor_register(0x022c, b"\x05\x03")
-@@ -695,25 +1361,50 @@ static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
+@@ -695,24 +1385,52 @@ static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
      scan_get_img(dev, ssm);
      break;
    case SCAN_STAGE_SWITCH_TO_FDT_MODE2:
@@ -2102,12 +2125,14 @@ index 20db582..f896f0a 100644
 +    }
      break;
    case SCAN_STAGE_SWITCH_TO_FDT_DONE:
-     fpi_image_device_report_finger_status(img_dev, FALSE);
++    // Complete the SSM and clear active_scan_ssm before reporting finger-off,
++    // because libfprint can synchronously start the next enroll scan inside
++    // fpi_image_device_report_finger_status().
 +    fpi_ssm_mark_completed(ssm);
+     fpi_image_device_report_finger_status(img_dev, FALSE);
      break;
    }
- }
-@@ -724,22 +1415,23 @@ static void sleep_run_state(FpiSsm *ssm, FpDevice *dev) {
+@@ -724,56 +1442,87 @@ static void sleep_run_state(FpiSsm *ssm, FpDevice *dev) {
    switch (fpi_ssm_get_cur_state(ssm)) {
    case SLEEP_STAGE_SWITCH_TO_SLEEP_MODE:
      goodix_reset_state(dev);
@@ -2134,10 +2159,12 @@ index 20db582..f896f0a 100644
      break;
    }  
  }
-@@ -754,26 +1446,66 @@ static void write_sensor_complete(FpDevice *dev, gpointer user_data,
- }
  
- static void scan_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
+-static void write_sensor_complete(FpDevice *dev, gpointer user_data,
+-                                  GError *error) {
+-  if (error) {
+-    fp_err("failed to scan: %s (code: %d)", error->message, error->code);
++static void scan_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
 +  FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
 +
 +  if (self->active_scan_ssm == ssm)
@@ -2158,14 +2185,17 @@ index 20db582..f896f0a 100644
 +           error->message);
 +    g_error_free(error);
 +    fpi_image_device_retry_scan(FP_IMAGE_DEVICE(dev), retry);
-+    return;
-+  }
+     return;
+   }
+-  scan_get_img(dev, user_data);
+-}
+-
+-static void scan_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
    if (error) {
      fp_err("failed to scan: %s (code: %d)", error->message, error->code);
-+    /* Route the failure to fprintd (contrast gate RETRY_CENTER_FINGER,
-+     * short payload, protocol errors all land here). Previously the error
-+     * was only logged, so fprintd never saw the retry/failure and the GError
-+     * leaked. session_error() takes ownership. */
++    /* Route fatal scan failures (short payload, protocol/USB errors) to
++     * fprintd. Previously the error was only logged, so fprintd hung waiting
++     * and the GError leaked. session_error() takes ownership. */
 +    fpi_image_device_session_error(FP_IMAGE_DEVICE(dev), error);
      return;
    }
@@ -2205,7 +2235,7 @@ index 20db582..f896f0a 100644
  }
  
  static void sleep_start(FpDevice *dev, gpointer user_data) {
-@@ -787,13 +1519,21 @@ static void sleep_start(FpDevice *dev, gpointer user_data) {
+@@ -787,13 +1536,21 @@ static void sleep_start(FpDevice *dev, gpointer user_data) {
  
  static void dev_init(FpImageDevice *img_dev) {
    FpDevice *dev = FP_DEVICE(img_dev);
@@ -2228,7 +2258,7 @@ index 20db582..f896f0a 100644
    fpi_image_device_open_complete(img_dev, NULL);
  }
  
-@@ -801,7 +1541,22 @@ static void dev_deinit(FpImageDevice *img_dev) {
+@@ -801,7 +1558,22 @@ static void dev_deinit(FpImageDevice *img_dev) {
    FpDevice *dev = FP_DEVICE(img_dev);
    GError *error = NULL;
  
@@ -2252,7 +2282,7 @@ index 20db582..f896f0a 100644
      fpi_image_device_close_complete(img_dev, error);
      return;
    }
-@@ -812,6 +1567,10 @@ static void dev_deinit(FpImageDevice *img_dev) {
+@@ -812,6 +1584,10 @@ static void dev_deinit(FpImageDevice *img_dev) {
  static void dev_activate(FpImageDevice *img_dev) {
    FpDevice *dev = FP_DEVICE(img_dev);
  
@@ -2263,7 +2293,7 @@ index 20db582..f896f0a 100644
    fpi_ssm_start(fpi_ssm_new(dev, activate_run_state, ACTIVATE_NUM_STATES),
                  activate_complete);
  }
-@@ -832,13 +1591,68 @@ static void dev_change_state(FpImageDevice *img_dev,
+@@ -832,13 +1608,68 @@ static void dev_change_state(FpImageDevice *img_dev,
  
  static void dev_deactivate(FpImageDevice *img_dev) {
    FpDevice *dev = FP_DEVICE(img_dev);
@@ -2333,7 +2363,7 @@ index 20db582..f896f0a 100644
  }
  
  static void
-@@ -855,11 +1669,30 @@ fpi_device_goodixtls55x4_class_init(FpiDeviceGoodixTls55X4Class *class) {
+@@ -855,11 +1686,30 @@ fpi_device_goodixtls55x4_class_init(FpiDeviceGoodixTls55X4Class *class) {
    dev_class->full_name = "Goodix TLS Fingerprint Sensor 55X4";
    dev_class->type = FP_DEVICE_TYPE_USB;
    dev_class->id_table = id_table;

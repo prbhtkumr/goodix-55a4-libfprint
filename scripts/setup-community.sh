@@ -6,7 +6,7 @@
 #
 # Arch build deps (gcc/ninja/cmake/openssl/nss/cairo/glib2/opencv/libgudev/
 # pixman are expected to be present already):
-#   sudo pacman -S --needed --noconfirm doctest gobject-introspection \
+#   sudo pacman -S --needed --noconfirm doctest glib2-devel gobject-introspection \
 #       libgusb libgusb-docs meson python-mako python-tqdm
 set -euo pipefail
 
@@ -42,7 +42,7 @@ git -C "$repo" fetch --quiet origin
 git -C "$repo" checkout --quiet "$PIN"
 
 # Verify essential host build dependencies
-for cmd in meson ninja pkg-config; do
+for cmd in meson ninja pkg-config glib-mkenums; do
     command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: Missing build dependency: $cmd" >&2; exit 1; }
 done
 pkg-config --exists glib-2.0 libusb-1.0 || { echo "ERROR: Missing pkg-config deps: glib-2.0 or libusb-1.0" >&2; exit 1; }

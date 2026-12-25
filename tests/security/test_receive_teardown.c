@@ -18,6 +18,25 @@ static int failures = 0;
 static int terminal_cb_calls = 0;
 static GQuark terminal_cb_domain = 0;
 static gint terminal_cb_code = 0;
+static int retry_ssm_calls = 0;
+static GQuark retry_ssm_domain = 0;
+static gint retry_ssm_code = 0;
+
+static void retry_ssm_state(FpiSsm *ssm, FpDevice *dev) {
+  (void)ssm;
+  (void)dev;
+}
+
+static void retry_ssm_done(FpiSsm *ssm, FpDevice *dev, GError *error) {
+  (void)ssm;
+  (void)dev;
+  retry_ssm_calls++;
+  if (error) {
+    retry_ssm_domain = error->domain;
+    retry_ssm_code = error->code;
+    g_error_free(error);
+  }
+}
 
 static void terminal_err_cb(FpDevice *dev, guint8 *data, guint16 length,
                             gpointer user_data, GError *error) {
@@ -158,6 +177,28 @@ int main(void) {
     CHECK(priv->read_pending == FALSE,
           "terminal USB error must not resubmit bulk-IN read");
   }
+
+  // Retry rejection cleanup: scan_fail_retry() must free buffered frames and
+  // reset poll_attempts without invalidating empty_img_valid, and fail a
+  // non-enroll SSM with the requested FP_DEVICE_RETRY code.
+  gdev->frames = g_slist_append(NULL, g_malloc0(GOODIX55X4_FRAME_SIZE * sizeof(Goodix55X4Pix)));
+  gdev->empty_img_valid = TRUE;
+  gdev->poll_attempts = 7;
+  retry_ssm_calls = 0;
+  retry_ssm_domain = 0;
+  retry_ssm_code = 0;
+  FpiSsm *retry_ssm = fpi_ssm_new(dev, retry_ssm_state, SCAN_STAGE_NUM);
+  fpi_ssm_start(retry_ssm, retry_ssm_done);
+  scan_fail_retry(dev, retry_ssm, FP_DEVICE_RETRY_CENTER_FINGER);
+  CHECK(gdev->frames == NULL,
+        "scan_fail_retry must free buffered self->frames");
+  CHECK(gdev->empty_img_valid == TRUE,
+        "scan_fail_retry must preserve calibration baseline");
+  CHECK(gdev->poll_attempts == 0,
+        "scan_fail_retry must reset poll_attempts");
+  CHECK(retry_ssm_calls == 1 && retry_ssm_domain == FP_DEVICE_RETRY &&
+            retry_ssm_code == FP_DEVICE_RETRY_CENTER_FINGER,
+        "scan_fail_retry must deliver FP_DEVICE_RETRY_CENTER_FINGER on non-enroll");
 
   g_clear_object(&priv->transfer_cancel_tkn);
   g_object_unref(gdev);

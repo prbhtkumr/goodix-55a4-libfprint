@@ -26,7 +26,7 @@ patch itself; the patch applies on top of the pinned sources listed below.
    and fprint-list-udev-hwdb.c only where noted in the patch itself)
    License: LGPL-2.1-or-later
 
-4. goodix-fp-dump (github.com/goodix-fp-dump/goodix-fp-dump)
+4. goodix-fp-dump (github.com/goodix-fp-linux-dev/goodix-fp-dump)
    Used for: the 256-byte sensor configuration blob embedded in
    goodix55x4.c (DEVICE_CONFIG), the public "whitebox" PSK provisioning
    value and slot (0xbb010003), and read-only research/probe scripts.

@@ -13,7 +13,7 @@ build harness at `fe27b4812d60b4709d3dfb2b72f1e1f2704ede18`, which in turn
 builds TheWeirdDev's libfprint fork (`55b4-experimental`) at `d1ca62a`, home
 of the Goodix TLS driver family and the SIGFM matcher. On top of that base,
 [`patches/libfprint-55a4-local-fixes.patch`](patches/libfprint-55a4-local-fixes.patch)
-carries the fixes in this repository (11 files, +1332/-189). This is a
+carries the fixes in this repository (13 files, +1796/-294). This is a
 community project extending upstream libfprint Goodix TLS support, informed by
 USB protocol analysis and hardware observation for Linux interoperability.
 
@@ -130,7 +130,7 @@ removal, and packaging-maintenance notes.
 fixed, publicly-known "whitebox" key blob into the sensor's NVM (slot
 `0xbb010003`) so the sensor accepts the driver's TLS-PSK handshake. The key is
 not device-specific and not derived from anyone's hardware: it has shipped in
-[goodix-fp-dump](https://github.com/goodix-fp-dump) for years. NVM writes
+[goodix-fp-dump](https://github.com/goodix-fp-linux-dev/goodix-fp-dump) for years. NVM writes
 are permanent, though, so double-check you are on the intended device. The C
 driver never writes keys itself: it only verifies and refuses to activate if
 the expected key is absent.
@@ -181,17 +181,19 @@ image ingest, SIGFM print-blob deserialization, TLS error conversion).
 They build against a clang sanitizer build of the tree:
 
 ```sh
-CC=clang CXX=clang++ meson setup build-asan \
-    ../gx55a4-work/goodix-27c6-55a4-fingerprint-linux/work/twd-libfprint \
+TREE=../gx55a4-work/goodix-27c6-55a4-fingerprint-linux/work/twd-libfprint
+PKG_CONFIG_PATH=../gx55a4-work/pkgconfig-compat${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH} \
+CC=clang CXX=clang++ meson setup "$TREE/build-asan" "$TREE" \
     -Db_sanitize=address,undefined -Db_lundef=false -Ddoc=false -Dintrospection=false
-ninja -C ../gx55a4-work/goodix-27c6-55a4-fingerprint-linux/work/twd-libfprint/build-asan
+ninja -C "$TREE/build-asan"
 tests/security/run.sh verify
 ```
 
 After a system OpenCV or OpenSSL update, rebuild the sanitizer tree before
-running the suite (`meson setup --reconfigure build-asan` in the tree, then
-`ninja`). A stale build fails every target with `error while loading shared
-libraries`, which is a build problem, not a test failure.
+running the suite (`meson setup --reconfigure "$TREE/build-asan" "$TREE"` with
+the same `PKG_CONFIG_PATH`, then `ninja -C "$TREE/build-asan"`). A stale build
+fails every target with `error while loading shared libraries`, which is a
+build problem, not a test failure.
 
 ## Enrollment guidance (this sensor is small)
 

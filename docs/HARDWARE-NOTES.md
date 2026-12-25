@@ -365,7 +365,9 @@ one per stage** - verified live (16 and 24 score-line counts).
     1. `BFMatcher::knnMatch(k=2)` + Lowe ratio `d1 < 0.75*d2` -> unique
        keypoint pairs; `nb_matched < min_match(5)` -> 0.
     2. Pair-of-pairs with <=5 % length mismatch -> rotation hypothesis (with
-       clamped `asin/acos` to avoid NaN near parallel vectors).
+       clamped `asin/acos` to avoid NaN near parallel vectors; bounded at
+       `max_angles = 4096` so dense or crafted templates cannot stall the main
+       context or overflow `int`).
     3. `angles.size() < 5` -> 0.
     4. **Score = count of mutually rotation-consistent angle-hypothesis pairs**
        (`|delta sin| <= 0.10 rad && |delta cos| <= 0.10 rad`, absolute tolerance -
@@ -451,10 +453,13 @@ calibration battery. Pipeline order:
 4. percentile contrast normalization (sec 3.3) - improves SIFT but is not a gate;
 5. **contrast stddev gate** (`frame_contrast_score`, interior ring of the
    squashed 8-bit frame): if `GOODIX55X4_MIN_CONTRAST > 0` and the stddev is
-   below it -> `FP_DEVICE_RETRY_CENTER_FINGER` via the scan-SSM
-   `mark_failed` channel (same teardown path as the touch backstop). The
-   stddev is printed for every capture (`Image contrast stddev: ...`) to
-   calibrate the floor; 0.0 (default) skips the gate;
+   below it -> `FP_DEVICE_RETRY_CENTER_FINGER` via `scan_fail_retry()` (same
+   retry helper as the touch backstop; frees `self->frames`, keeps enroll scans
+   on the FDT-up lift sequence so libfprint can re-enter `AWAIT_FINGER_ON`, and
+   routes verify/identify/capture through `scan_complete()` ->
+   `fpi_image_device_retry_scan()`). The stddev is printed for every capture
+   (`Image contrast stddev: ...`) to calibrate the floor; 0.0 (default) skips
+   the gate;
 6. `fpi_do_movement_estimation` + `fpi_assemble_frames` over the frame list
    (single frame in practice).
 
@@ -462,12 +467,12 @@ Until the gate is enabled, dry/sparse/sweaty images are not intercepted as
 *quality* failures - they manifest as low scores; enabling it
 converts that into an explicit CENTER_FINGER retry.
 
-The channel is end-to-end since the robustness fixes: the
-`write_sensor_complete`/`scan_complete` error paths now call
-`fpi_image_device_session_error()` (they used to log-and-drop the error
-and leak the GError), so a gate hit - or any scan failure - reaches
-fprintd as a real `FP_DEVICE_RETRY_CENTER_FINGER`/session error instead
-of hanging the verify session.
+The error and retry channels are end-to-end since the robustness fixes:
+`scan_complete()` routes `FP_DEVICE_RETRY` through
+`fpi_image_device_retry_scan()` and fatal scan errors through
+`fpi_image_device_session_error()` (it used to log-and-drop errors and leak
+the GError), so a gate hit or scan failure reaches fprintd cleanly instead of
+hanging the session.
 
 ### 4.5 Verification pipeline summary
 
@@ -510,7 +515,7 @@ consecutive fprintd commands.
 | libfprint core (`fp-*`, `fpi-*`, `fpi-usb-transfer`, `fpi-assembling`, NBIS/Bozorth3 plumbing) | libfprint upstream | base classes, GTask/GUsbDevice async, assembler | LGPL-2.1+ |
 | OpenCV (SIFT, BFMatcher) | opencv project (host package; `opencv4.pc` alias for Arch's `opencv5.pc`) | feature extract/match | Apache-2.0 |
 | OpenSSL TLS-PSK server | openssl | localhost TLS terminating the sensor's session | Apache-2.0 |
-| this patch's local fixes (`read_pending`/on-demand IN, 0xd0 reimage, LED 3-state cache, calibration guard, FDT threshold learning, percentile squash, SIGFM correctness fixes, quality gate, reassembly cap, input hardening, env/baked tunables, USB runtime-PM wake-reset, async-lifecycle robustness: TLS serve-thread join, scan/activate/sleep error-path completion incl. TLS teardown on sleep failure, cancelled-transfer handling, capture-data single-ownership transfer + cleanup, allocator unification, disconnect-teardown receive-state guard: teardown clears the reassembly buffer and flips the device-inited flag before releasing anything, and the receive callback drops straggler completions on a closed device) | original work on top of the pinned fork, recorded in `patches/libfprint-55a4-local-fixes.patch` (11 files, +1203/-167 on top of `d1ca62a`) | - | LGPL-2.1+ (same as the code it patches) |
+| this patch's local fixes (`read_pending`/on-demand IN, 0xd0 reimage, LED 3-state cache, calibration guard, FDT threshold learning, percentile squash, SIGFM correctness fixes & bounds, quality gate, reassembly cap, input hardening, env/baked tunables, USB runtime-PM wake-reset, async-lifecycle robustness: TLS serve-thread join & socket deadlines, scan/activate/sleep error-path completion incl. TLS teardown on sleep failure, enroll-retry FDT-up continuation, cancelled-transfer handling, capture-data single-ownership transfer + cleanup, allocator unification, disconnect-teardown receive-state + `session_gen` guard) | original work on top of the pinned fork, recorded in `patches/libfprint-55a4-local-fixes.patch` (13 files, +1796/-294 on top of `d1ca62a`) | - | LGPL-2.1+ (same as the code it patches) |
 
 ---
 
@@ -546,15 +551,27 @@ struct _FpiDeviceGoodixTls55X4 {
   Goodix55X4LedState led_state;
   gboolean led_want_on;
 
+  // One in-band USB port reset + NOP retry per activation: ...
+  gboolean nop_wake_tried;
+
+  // Live scan SSM + parked retry timer/SSM + deactivation-cancel flag: ...
+  FpiSsm *active_scan_ssm;
+  GSource *retry_timeout;
+  FpiSsm *retry_ssm;
+  gboolean scan_cancelling;
+
   // Effective touch threshold; see GOODIX55X4_TOUCH_DIFF.
   double touch_diff;
+
+  // Effective minimum ridge contrast; see GOODIX55X4_MIN_CONTRAST_DEFAULT.
+  double min_contrast;
 
   Goodix55X4Pix empty_img[GOODIX55X4_FRAME_SIZE];
 };
 ```
 
 Transport state lives in the abstract base's instance private,
-`FpiDeviceGoodixTlsPrivate` (`goodix.c:36-71`, incl. the local protocol-fix fields):
+`FpiDeviceGoodixTlsPrivate` (`goodix.c:36-75`, incl. the local protocol-fix fields):
 
 ```c
 typedef struct
@@ -578,6 +595,9 @@ typedef struct
 
   GCancellable       *transfer_cancel_tkn;
   gboolean            inited;
+  /* Monotonic open/close generation tag passed as user_data to bulk-IN
+     transfers so straggler completions from a closed session are dropped. */
+  gsize               session_gen;
   /* TRUE while a bulk-IN URB is in flight on the data endpoint. Guarantees at
      most ONE pending IN read, and only while a command awaits data - the exact
      pattern of the working pyusb reference and the Windows driver. Stacked or
@@ -608,6 +628,19 @@ goodix_receive_pack (FpDevice *dev, guint8 *data, guint32 length)
   guint16 payload_len;
   gboolean valid_checksum; // TODO implement checksum.
 
+  if (length > GOODIX_EP_IN_MAX_BUF_SIZE ||
+      priv->length > GOODIX_EP_IN_MAX_BUF_SIZE - length)
+    {
+      fp_err ("reassembly overflow: %u + %u bytes would exceed max pack size",
+              priv->length, length);
+      g_clear_pointer (&priv->data, g_free);
+      priv->length = 0;
+      goodix_receive_done (dev, NULL, 0,
+                           fpi_device_error_new_msg (FP_DEVICE_ERROR_PROTO,
+                                                     "USB reassembly overflow"));
+      return;
+    }
+
   priv->data = g_realloc (priv->data, priv->length + length);
   memcpy (priv->data + priv->length, data, length);
   priv->length += length;
@@ -635,6 +668,10 @@ goodix_receive_pack (FpDevice *dev, guint8 *data, guint32 length)
 
     case GOODIX_FLAGS_TLS_DATA:
         fp_dbg("Got TLS data msg");
+        if (payload_len < 9) {
+            fp_warn("TLS data msg too short: %u < 9, dropping", payload_len);
+            break;
+        }
         priv->reimage_tries = 0;
         // GOODIX 55x4: Remove first 9 to get valid TLS content
         goodix_receive_done(dev, payload+9, payload_len-9, NULL);
@@ -650,7 +687,7 @@ goodix_receive_pack (FpDevice *dev, guint8 *data, guint32 length)
 }
 ```
 
-IN-side arming, `goodix_receive_data` + completion (`goodix.c:576-598,498-539`):
+IN-side arming, `goodix_receive_data` + completion (`goodix.c`):
 
 ```c
 void
@@ -667,7 +704,8 @@ goodix_receive_data (FpDevice *dev)
   fpi_usb_transfer_fill_bulk (transfer, class->ep_in,
                               GOODIX_EP_IN_MAX_BUF_SIZE);
   fpi_usb_transfer_submit (transfer, 0, priv->transfer_cancel_tkn,
-                           goodix_receive_data_cb, NULL);
+                           goodix_receive_data_cb,
+                           GSIZE_TO_POINTER (priv->session_gen));
 }
 
 void
@@ -675,30 +713,46 @@ goodix_receive_data_cb (FpiUsbTransfer *transfer, FpDevice *dev,
                         gpointer user_data, GError *error)
 {
   ...
+  gsize xfer_gen = GPOINTER_TO_SIZE (user_data);
+
+  if (!priv->inited || xfer_gen != priv->session_gen) { g_clear_error (&error); return; }
   priv->read_pending = FALSE;
-  if (g_cancellable_is_cancelled (priv->transfer_cancel_tkn)) { ... return; }
+  if (priv->transfer_cancel_tkn &&
+      g_cancellable_is_cancelled (priv->transfer_cancel_tkn)) { g_clear_error (&error); return; }
   if (error) {
-      // Retry only while a command is still waiting for data. ...
+      if (g_error_matches (error, G_USB_DEVICE_ERROR, G_USB_DEVICE_ERROR_NO_DEVICE) ||
+          g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+          g_clear_pointer (&priv->data, g_free);
+          priv->length = 0;
+          goodix_receive_done (dev, NULL, 0, error);
+          return;
+      }
+      g_error_free (error);
       if (priv->ack || priv->reply)
         goodix_receive_data (dev);
       return;
     }
   goodix_receive_pack (dev, transfer->buffer, transfer->actual_length);
   /* On-demand reads ...: only keep an IN transfer pending while a command
-     still expects data. A perpetually-pending bulk-IN read on EP 0x82 makes
-     the 55a4 firmware answer GET_IMAGE with REQUEST_TLS_CONNECTION (0xd0) ... */
+     still expects data. ... */
   if (priv->ack || priv->reply)
     goodix_receive_data (dev);
 }
 ```
 
-Capture callback, `scan_on_read_img` (`goodix55x4.c:754-850`):
+Capture callback, `scan_on_read_img` (`goodix55x4.c`):
 
 ```c
 static void scan_on_read_img(FpDevice *dev, guint8 *data, guint16 len,
                              gpointer ssm, GError *err) {
   fp_dbg("SCAN_ON_READ_IMG");
   if (err) { fpi_ssm_mark_failed(ssm, err); return; }
+  if (len < GOODIX55X4_RAW_FRAME_SIZE) {
+    fp_err("short image payload: %u < %u bytes", len, GOODIX55X4_RAW_FRAME_SIZE);
+    fpi_ssm_mark_failed(ssm, fpi_device_error_new_msg(FP_DEVICE_ERROR_PROTO,
+                                                      "Short image payload"));
+    return;
+  }
 
   FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
 
@@ -718,11 +772,11 @@ static void scan_on_read_img(FpDevice *dev, guint8 *data, guint16 len,
 
   if (diff < self->touch_diff) {
     if (++self->poll_attempts >= GOODIX55X4_FINGER_DETECT_MAX_ATTEMPTS) {
-      fpi_ssm_mark_failed(ssm, fpi_device_retry_new(FP_DEVICE_RETRY_GENERAL));
+      scan_fail_retry(dev, ssm, FP_DEVICE_RETRY_GENERAL);
       return;
     }
-    fpi_device_add_timeout(dev, GOODIX55X4_FINGER_DETECT_POLL_DELAY_MS,
-                           retry_finger_poll, ssm, NULL);
+    schedule_retry(dev, GOODIX55X4_FINGER_DETECT_POLL_DELAY_MS,
+                   retry_finger_poll, ssm);
     return;
   }
 
@@ -735,7 +789,7 @@ static void scan_on_read_img(FpDevice *dev, guint8 *data, guint16 len,
     fpi_ssm_jump_to_state(ssm, SCAN_STAGE_SWITCH_TO_FDT_MODE);
     return;
   }
-  /* ... frame averaging block follows; handover in sec 6.c ... */
+  /* ... frame averaging + optional contrast gate (scan_fail_retry) + handover in sec 6.c ... */
 }
 ```
 

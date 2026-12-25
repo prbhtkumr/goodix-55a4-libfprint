@@ -12,7 +12,7 @@ EOF
     ldd "$lib" 2>/dev/null | grep 'not found' | sed 's/^/  /'
     cat <<'EOF'
 The package probably needs rebuilding after an OpenCV/ABI update.
-Run makepkg -f && sudo pacman -U libfprint-goodix55a4-*.pkg.tar.zst
+Run `makepkg -Cfsi` in the package directory to rebuild and reinstall cleanly.
 EOF
   fi
 }
