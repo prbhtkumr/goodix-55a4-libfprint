@@ -173,6 +173,31 @@ fprintd at it (e.g. an `Environment=LD_LIBRARY_PATH=...` drop-in under
 [`scripts/uninstall-manual-install.sh`](scripts/uninstall-manual-install.sh)
 removes a manual install before switching to the package.
 
+## Guided hardware check
+
+With one Goodix 55X4 reader and an existing enrollment, run
+[`./scripts/test-hardware.py`](scripts/test-hardware.py) in a desktop terminal
+as your usual user. It needs Python 3 and PyGObject (`python-gobject` on Arch).
+Use `--check` to claim, list and release the reader without scanning. The full
+run takes several minutes and tests the installed driver through fprintd.
+It leaves system settings alone.
+
+Follow the prompts for centered, shifted and wrong-finger presses, cancellation
+and recovery. The optional enrollment **adds a real login finger** after you
+type its name. It stays enrolled. The script never deletes prints. A brief
+touch may trigger a retry. A retry followed by completion confirms recovery
+at the fprintd level, but the status alone cannot identify which driver or
+image-processing check requested it. Suspend manually when prompted and
+unlock with your password. To do just the enrollment and suspend/resume
+checks later, run `./scripts/test-hardware.py --follow-up`. This creates a
+separate log and leaves the original results unchanged.
+
+Each run saves a private log under `${XDG_STATE_HOME:-~/.local/state}/goodix-55a4/`
+with finger names, timings, statuses and selected journal diagnostics when
+available. It saves no images or templates in the log. Exit 0 means all
+scheduled checks passed, 1 means a failure or missing coverage, and 2 means
+the run stopped early. Review journal warnings separately.
+
 ## Security test suite
 
 `tests/security/` contains libFuzzer + ASan/UBSan harnesses for the
