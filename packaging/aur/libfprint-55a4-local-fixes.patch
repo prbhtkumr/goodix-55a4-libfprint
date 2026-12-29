@@ -981,10 +981,10 @@ index 417a37c..4fd8011 100644
    cb_info->callback = G_CALLBACK (callback);
    cb_info->user_data = user_data;
 diff --git a/libfprint/drivers/goodixtls/goodix55x4.c b/libfprint/drivers/goodixtls/goodix55x4.c
-index 20db582..10df08b 100644
+index 20db582..b0535ee 100644
 --- a/libfprint/drivers/goodixtls/goodix55x4.c
 +++ b/libfprint/drivers/goodixtls/goodix55x4.c
-@@ -51,16 +51,134 @@
+@@ -51,16 +51,137 @@
  // extra end
  #define GOODIX55X4_RAW_FRAME_SIZE                                              \
    (GOODIX55X4_HEIGHT * GOODIX55X4_SCAN_WIDTH) / 4 * 6
@@ -1060,6 +1060,9 @@ index 20db582..10df08b 100644
 +  // Per-zone finger-detect thresholds measured from this sensor (see above).
 +  guint8 fdt_thresholds[GOODIX55X4_FDT_ZONES];
 +  gboolean fdt_thresholds_valid;
++  // Provisional until the corresponding pair of background frames agrees.
++  guint8 cal_thresholds[GOODIX55X4_FDT_ZONES];
++  gboolean cal_thresholds_valid;
 +
 +  // Background frame stays valid for the whole activation. Re-deriving it at
 +  // every scan head recaptures it while the plate still carries the previous
@@ -1120,7 +1123,7 @@ index 20db582..10df08b 100644
  
    Goodix55X4Pix empty_img[GOODIX55X4_FRAME_SIZE];
  };
-@@ -71,7 +189,18 @@ G_DECLARE_FINAL_TYPE(FpiDeviceGoodixTls55X4, fpi_device_goodixtls55x4, FPI,
+@@ -71,7 +192,19 @@ G_DECLARE_FINAL_TYPE(FpiDeviceGoodixTls55X4, fpi_device_goodixtls55x4, FPI,
  G_DEFINE_TYPE(FpiDeviceGoodixTls55X4, fpi_device_goodixtls55x4,
                FPI_TYPE_DEVICE_GOODIXTLS);
  
@@ -1130,6 +1133,7 @@ index 20db582..10df08b 100644
 +  // belong to the finished activation. Dropping the frames also stops a
 +  // half-finished scan from bleeding its frames into the next press.
 +  self->empty_img_valid = FALSE;
++  self->cal_thresholds_valid = FALSE;
 +  self->cal_have_prev = FALSE;
 +  self->cal_attempts = 0;
 +  if (self->frames) {
@@ -1140,7 +1144,7 @@ index 20db582..10df08b 100644
  
  // ---- ACTIVE SECTION START ----
  
-@@ -104,9 +233,13 @@ static void check_firmware_version(FpDevice *dev, gchar *firmware,
+@@ -104,9 +237,13 @@ static void check_firmware_version(FpDevice *dev, gchar *firmware,
    }
  
    fp_dbg("Device firmware: \"%s\"", firmware);
@@ -1156,7 +1160,7 @@ index 20db582..10df08b 100644
      g_set_error(&error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
                  "Invalid device firmware: \"%s\"", firmware);
      fpi_ssm_mark_failed(user_data, error);
-@@ -205,7 +338,7 @@ static void check_sleep_realtek(FpDevice *dev, gboolean success, gpointer user_d
+@@ -205,7 +342,7 @@ static void check_sleep_realtek(FpDevice *dev, gboolean success, gpointer user_d
                                      "failed to put into sleep mode (realtek)"));
      return;
    } else {
@@ -1165,7 +1169,7 @@ index 20db582..10df08b 100644
    }
    fpi_ssm_next_state(user_data);
  }
-@@ -247,45 +380,128 @@ static void check_mcu_pov_image(FpDevice *dev, gboolean success,
+@@ -247,45 +384,128 @@ static void check_mcu_pov_image(FpDevice *dev, gboolean success,
    }
  }
  
@@ -1302,7 +1306,7 @@ index 20db582..10df08b 100644
      goodix_send_mcu_switch_to_idle_mode(dev, 20, check_idle, ssm);
      break;
  
-@@ -294,14 +510,14 @@ static void activate_run_state(FpiSsm *ssm, FpDevice *dev) {
+@@ -294,14 +514,14 @@ static void activate_run_state(FpiSsm *ssm, FpDevice *dev) {
      //     break;
  
    case ACTIVATE_SET_MCU_CONFIG:
@@ -1319,7 +1323,7 @@ index 20db582..10df08b 100644
      //     /*goodix_send_set_powerdown_scan_frequency(
      //         dev, 100, check_powerdown_scan_freq, ssm);*/
      //     //goodix_send_drv_state(dev, check_powerdown_scan_freq, ssm);
-@@ -312,11 +528,19 @@ static void activate_run_state(FpiSsm *ssm, FpDevice *dev) {
+@@ -312,11 +532,19 @@ static void activate_run_state(FpiSsm *ssm, FpDevice *dev) {
  
  static void tls_activation_complete(FpDevice *dev, gpointer user_data,
                                      GError *error) {
@@ -1341,7 +1345,7 @@ index 20db582..10df08b 100644
  
    fpi_image_device_activate_complete(image_dev, error);
  }
-@@ -340,6 +564,10 @@ static void activate_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
+@@ -340,6 +568,10 @@ static void activate_complete(FpiSsm *ssm, FpDevice *dev, GError *error) {
  
  enum SCAN_STAGES {
    SCAN_STAGE_CALIBRATE,
@@ -1352,7 +1356,7 @@ index 20db582..10df08b 100644
    SCAN_STAGE_SWITCH_TO_FDT_MODE,
    SCAN_STAGE_SWITCH_TO_FDT_DOWN,
    SCAN_STAGE_GET_IMG,
-@@ -348,11 +576,17 @@ enum SCAN_STAGES {
+@@ -348,11 +580,16 @@ enum SCAN_STAGES {
    SCAN_STAGE_SWITCH_TO_FDT_UP,
  //  SCAN_STAGE_SWITCH_TO_SLEEP_MODE,
  //  SCAN_STAGE_SWITCH_TO_SLEEP_MODE_REALTEK,
@@ -1365,12 +1369,11 @@ index 20db582..10df08b 100644
  };
  
  enum SLEEP_STAGES {
-+  // No LED stage here: see dev_deinit(). The light must survive deactivation,
-+  // otherwise it blinks between a failed attempt and its retry.
++  SLEEP_STAGE_LED_OFF,
    SLEEP_STAGE_SWITCH_TO_SLEEP_MODE,
    SLEEP_STAGE_SWITCH_TO_SLEEP_MODE_REALTEK,
    SLEEP_STAGE_DEACTIVATE,
-@@ -360,14 +594,103 @@ enum SLEEP_STAGES {
+@@ -360,14 +597,91 @@ enum SLEEP_STAGES {
  };
  
  
@@ -1451,18 +1454,6 @@ index 20db582..10df08b 100644
 +                       goodix55x4_led_done, ssm);
 +}
 +
-+// Switch the light off without consulting the cache, for the two points where we
-+// take hold of the device and let go of it again. A cached "already off" must not
-+// be trusted there: if it is wrong, the sensor is left lit with nothing running
-+// that could ever switch it off - which is exactly the failure this replaced.
-+// Nothing follows either call, so the redundant command cannot cause a blink.
-+static void goodix55x4_clear_led(FpDevice *dev) {
-+  FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
-+
-+  self->led_state = GOODIX55X4_LED_UNKNOWN;
-+  goodix55x4_set_led(dev, FALSE, NULL);
-+}
-+
  static void check_none_cmd(FpDevice *dev, guint8 *data, guint16 len,
                             gpointer ssm, GError *err) {
    if (err) {
@@ -1476,7 +1467,7 @@ index 20db582..10df08b 100644
    fpi_ssm_next_state(ssm);
  }
  
-@@ -429,26 +752,51 @@ static void squash_frame(Goodix55X4Pix *frame, guint8 *squashed) {
+@@ -429,26 +743,51 @@ static void squash_frame(Goodix55X4Pix *frame, guint8 *squashed) {
   * @param squashed
   */
  static void squash_frame_linear(Goodix55X4Pix *frame, guint8 *squashed) {
@@ -1540,7 +1531,7 @@ index 20db582..10df08b 100644
    }
  }
  
-@@ -480,72 +828,232 @@ postprocess_frame(Goodix55X4Pix frame[GOODIX55X4_FRAME_SIZE],
+@@ -480,72 +819,232 @@ postprocess_frame(Goodix55X4Pix frame[GOODIX55X4_FRAME_SIZE],
    return sum != 0;
  }
  
@@ -1777,7 +1768,7 @@ index 20db582..10df08b 100644
 +                             : GOODIX55X4_MIN_CONTRAST_DEFAULT;
 +    if (self->min_contrast > 0.0)
 +      fp_info("contrast gate overridden to %.1f", self->min_contrast);
-+  }
+   }
 +  double contrast =
 +      frame_contrast_score(aframe->data, GOODIX55X4_WIDTH, GOODIX55X4_HEIGHT);
 +  fp_dbg("Image contrast stddev: %.1f (min %.1f)", contrast,
@@ -1786,7 +1777,7 @@ index 20db582..10df08b 100644
 +    g_free(aframe);
 +    scan_fail_retry(dev, ssm, FP_DEVICE_RETRY_CENTER_FINGER);
 +    return;
-   }
++  }
 +
 +  GSList *frames = g_slist_append(NULL, aframe);
 +  struct fpi_frame_asmbl_ctx assembly_ctx;
@@ -1815,7 +1806,7 @@ index 20db582..10df08b 100644
  }
  
  gboolean save_image_to_pgm2(guchar *data, const char *path) {
-@@ -607,28 +1115,183 @@ gboolean save_image_to_pgm(FpImage *img, const char *path) {
+@@ -607,28 +1106,194 @@ gboolean save_image_to_pgm(FpImage *img, const char *path) {
  }
  
  enum scan_empty_img_state {
@@ -1847,7 +1838,9 @@ index 20db582..10df08b 100644
 +
 +static void retry_calibration(FpDevice *dev, gpointer user_data) {
 +  retry_fired(dev);
-+  fpi_ssm_jump_to_state(user_data, SCAN_EMPTY_GET_IMG);
++  // The original probe may have measured a finger still lifting.
++  gboolean probe = fpi_device_get_driver_data(dev) & GOODIX_55X4_FLAG_LEARN_FDT;
++  fpi_ssm_jump_to_state(user_data, probe ? SCAN_EMPTY_FDT_BASELINE : SCAN_EMPTY_GET_IMG);
 +}
 +
  static void on_scan_empty_img(FpDevice *dev, guint8 *data, guint16 length,
@@ -1887,6 +1880,10 @@ index 20db582..10df08b 100644
 +      self->empty_img_valid = TRUE;
 +      self->cal_have_prev = FALSE;
 +      self->cal_attempts = 0;
++      if (self->cal_thresholds_valid) {
++        memcpy(self->fdt_thresholds, self->cal_thresholds, sizeof(self->fdt_thresholds));
++        self->fdt_thresholds_valid = TRUE;
++      }
 +      fp_dbg("Calibration: baseline accepted (stability %.1f)", d);
 +      fpi_ssm_next_state(ssm);
 +      return;
@@ -1921,6 +1918,7 @@ index 20db582..10df08b 100644
 + */
 +static void learn_fdt_thresholds(FpiDeviceGoodixTls55X4 *self,
 +                                 const guint8 *data, guint16 len) {
++  self->cal_thresholds_valid = FALSE;
 +  // Only for device ids flagged for it - see GOODIX_55X4_FLAG_LEARN_FDT.
 +  if (!(fpi_device_get_driver_data(FP_DEVICE(self)) &
 +        GOODIX_55X4_FLAG_LEARN_FDT))
@@ -1942,14 +1940,14 @@ index 20db582..10df08b 100644
 +      fp_warn("FDT zone %d base 0x%x exceeds the 8-bit threshold field", i, base);
 +      thr = 0xff;
 +    }
-+    self->fdt_thresholds[i] = (guint8)thr;
++    self->cal_thresholds[i] = (guint8)thr;
 +  }
-+  self->fdt_thresholds_valid = TRUE;
++  self->cal_thresholds_valid = TRUE;
 +
 +  {
 +    GString *thr = g_string_new(NULL);
 +    for (int i = 0; i != GOODIX55X4_FDT_ZONES; ++i)
-+      g_string_append_printf(thr, " %02x", self->fdt_thresholds[i]);
++      g_string_append_printf(thr, " %02x", self->cal_thresholds[i]);
 +    fp_dbg("FDT thresholds learned from sensor:%s", thr->str);
 +    g_string_free(thr, TRUE);
 +  }
@@ -1961,11 +1959,15 @@ index 20db582..10df08b 100644
 + */
 +static void build_fdt_payload(FpiDeviceGoodixTls55X4 *self, guint8 kind,
 +                              guint8 out[GOODIX55X4_FDT_PAYLOAD_LEN]) {
++  // If the very first activation never settles, use its last measurement
++  // for this activation only. Never overwrite a confirmed set with it.
++  const guint8 *thresholds = self->fdt_thresholds_valid
++                                 ? self->fdt_thresholds : self->cal_thresholds;
 +  out[0] = kind;
 +  out[1] = 0x01;
 +  for (int i = 0; i != GOODIX55X4_FDT_ZONES; ++i) {
 +    out[2 + i * 2] = 0x80;
-+    out[3 + i * 2] = self->fdt_thresholds[i];
++    out[3 + i * 2] = thresholds[i];
 +  }
 +}
 +
@@ -2003,7 +2005,7 @@ index 20db582..10df08b 100644
    case SCAN_EMPTY_GET_IMG:
      goodix_tls_read_image(dev, on_scan_empty_img, ssm);
      break;
-@@ -665,26 +1328,53 @@ const guint8 fdt_switch_state_up_55X4[] = {
+@@ -665,26 +1330,53 @@ const guint8 fdt_switch_state_up_55X4[] = {
  
  static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
    FpImageDevice *img_dev = FP_IMAGE_DEVICE(dev);
@@ -2018,13 +2020,13 @@ index 20db582..10df08b 100644
 +    } else {
 +      scan_empty_img(dev, ssm);
 +    }
-+    break;
+     break;
 +  case SCAN_STAGE_LED_ON:
 +    // Light the sensor while it waits for a finger: this is the moment the
 +    // user must be told "touch now", and it is when the vendor driver lights
 +    // it too.
 +    goodix55x4_set_led(dev, TRUE, ssm);
-     break;
++    break;
 +
    case SCAN_STAGE_SWITCH_TO_FDT_MODE:
 -    g_print("SWITCH TO FDT MODE\n");
@@ -2032,7 +2034,7 @@ index 20db582..10df08b 100644
 -        dev, (guint8 *)fdt_switch_state_mode_55X4,
 -        sizeof(fdt_switch_state_mode_55X4), NULL, check_none_cmd, ssm);
 +    fp_dbg("SWITCH TO FDT MODE");
-+    if (self->fdt_thresholds_valid) {
++    if (self->fdt_thresholds_valid || self->cal_thresholds_valid) {
 +      guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
 +      build_fdt_payload(self, 0x0d, payload);
 +      goodix_send_mcu_switch_to_fdt_mode(dev, payload, sizeof(payload), NULL,
@@ -2050,7 +2052,7 @@ index 20db582..10df08b 100644
 -        dev, (guint8 *)fdt_switch_state_down_55X4,
 -        sizeof(fdt_switch_state_down_55X4), NULL, check_none_cmd, ssm);
 +    fp_dbg("SWITCH TO FDT DOWN");
-+    if (self->fdt_thresholds_valid) {
++    if (self->fdt_thresholds_valid || self->cal_thresholds_valid) {
 +      guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
 +      build_fdt_payload(self, 0x0c, payload);
 +      goodix_send_mcu_switch_to_fdt_down(dev, payload, sizeof(payload), NULL,
@@ -2067,7 +2069,7 @@ index 20db582..10df08b 100644
      fpi_image_device_report_finger_status(img_dev, TRUE);
      // Set Sensotr Register first to get valid output
      // device.write_sensor_register(0x022c, b"\x05\x03")
-@@ -695,24 +1385,52 @@ static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
+@@ -695,24 +1387,52 @@ static void scan_run_state(FpiSsm *ssm, FpDevice *dev) {
      scan_get_img(dev, ssm);
      break;
    case SCAN_STAGE_SWITCH_TO_FDT_MODE2:
@@ -2076,7 +2078,7 @@ index 20db582..10df08b 100644
 -        dev, (guint8 *)fdt_switch_state_mode2_55X4,
 -        sizeof(fdt_switch_state_mode2_55X4), NULL, check_none_cmd, ssm);
 +    fp_dbg("SWITCH TO FDT MODE 2");
-+    if (self->fdt_thresholds_valid) {
++    if (self->fdt_thresholds_valid || self->cal_thresholds_valid) {
 +      guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
 +      build_fdt_payload(self, 0x0d, payload);
 +      goodix_send_mcu_switch_to_fdt_mode(dev, payload, sizeof(payload), NULL,
@@ -2093,7 +2095,7 @@ index 20db582..10df08b 100644
 -        dev, (guint8 *)fdt_switch_state_up_55X4,
 -        sizeof(fdt_switch_state_up_55X4), NULL, check_none_cmd, ssm);
 +    fp_dbg("SWITCH TO FDT UP NO REPLY");
-+    if (self->fdt_thresholds_valid) {
++    if (self->fdt_thresholds_valid || self->cal_thresholds_valid) {
 +      guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
 +      build_fdt_payload(self, 0x0e, payload);
 +      goodix_send_mcu_switch_to_fdt_up_no_reply(dev, payload, sizeof(payload),
@@ -2113,7 +2115,7 @@ index 20db582..10df08b 100644
 +    // driver spends most of its time here). Waiting for lift is also what
 +    // keeps the next calibration baseline free of finger residue.
 +    fp_dbg("SWITCH TO FDT UP (waiting for finger lift)");
-+    if (self->fdt_thresholds_valid) {
++    if (self->fdt_thresholds_valid || self->cal_thresholds_valid) {
 +      guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
 +      build_fdt_payload(self, 0x0e, payload);
 +      goodix_send_mcu_switch_to_fdt_up(dev, payload, sizeof(payload), NULL,
@@ -2132,11 +2134,22 @@ index 20db582..10df08b 100644
      fpi_image_device_report_finger_status(img_dev, FALSE);
      break;
    }
-@@ -724,56 +1442,87 @@ static void sleep_run_state(FpiSsm *ssm, FpDevice *dev) {
+@@ -722,58 +1442,97 @@ static void sleep_run_state(FpiSsm *ssm, FpDevice *dev) {
+   FpImageDevice *img_dev = FP_IMAGE_DEVICE(dev);
+ 
    switch (fpi_ssm_get_cur_state(ssm)) {
-   case SLEEP_STAGE_SWITCH_TO_SLEEP_MODE:
+-  case SLEEP_STAGE_SWITCH_TO_SLEEP_MODE:
++  case SLEEP_STAGE_LED_OFF:
++    // Keep the light steady between ordinary verify attempts. A cancelled
++    // client may leave the device open, so switch it off before sleeping.
      goodix_reset_state(dev);
 -    g_print("SWITCH TO SLEEP MODE\n");
++    if (fpi_device_action_is_cancelled(dev))
++      goodix55x4_set_led(dev, FALSE, ssm);
++    else
++      fpi_ssm_next_state(ssm);
++    break;
++  case SLEEP_STAGE_SWITCH_TO_SLEEP_MODE:
 +    fp_dbg("SWITCH TO SLEEP MODE");
      goodix_send_mcu_switch_to_sleep_mode(dev, 20, check_idle, ssm);
  
@@ -2235,7 +2248,7 @@ index 20db582..10df08b 100644
  }
  
  static void sleep_start(FpDevice *dev, gpointer user_data) {
-@@ -787,13 +1536,21 @@ static void sleep_start(FpDevice *dev, gpointer user_data) {
+@@ -787,31 +1546,81 @@ static void sleep_start(FpDevice *dev, gpointer user_data) {
  
  static void dev_init(FpImageDevice *img_dev) {
    FpDevice *dev = FP_DEVICE(img_dev);
@@ -2254,35 +2267,64 @@ index 20db582..10df08b 100644
 +  // the cache to UNKNOWN ensures the LED is driven once activated and cleared
 +  // on close.
 +  self->led_state = GOODIX55X4_LED_UNKNOWN;
++  self->led_want_on = FALSE;
 +
    fpi_image_device_open_complete(img_dev, NULL);
  }
  
-@@ -801,7 +1558,22 @@ static void dev_deinit(FpImageDevice *img_dev) {
++static void close_finish(FpDevice *dev, gpointer user_data, GError *sleep_error) {
++  GError *error = NULL;
++
++  // Sleep after the cosmetic LED command is best effort. Always release
++  // the interface, even on a timeout, failed write, or unplug.
++  if (sleep_error) {
++    fp_dbg("close sleep failed: %s", sleep_error->message);
++    g_error_free(sleep_error);
++  }
++  goodix_dev_deinit(dev, &error);
++  fpi_image_device_close_complete(FP_IMAGE_DEVICE(dev), error);
++}
++
++static void close_led_done(FpDevice *dev, guint8 *data, guint16 len,
++                           gpointer user_data, GError *error) {
++  if (error) {
++    fp_dbg("close LED command failed: %s", error->message);
++    g_error_free(error);
++    close_finish(dev, NULL, NULL);
++    return;
++  }
++  FPI_DEVICE_GOODIXTLS55X4(dev)->led_state = GOODIX55X4_LED_OFF;
++  goodix_send_mcu_switch_to_sleep_mode(dev, 20, close_finish, NULL);
++}
++
+ static void dev_deinit(FpImageDevice *img_dev) {
    FpDevice *dev = FP_DEVICE(img_dev);
-   GError *error = NULL;
+-  GError *error = NULL;
++  FpiDeviceGoodixTls55X4 *self = FPI_DEVICE_GOODIXTLS55X4(dev);
++  guint8 payload[] = {0x01, 0x00, 0x32};
++
++  g_clear_pointer(&self->retry_timeout, g_source_destroy);
++  self->retry_ssm = NULL;
++  goodix_reset_state(dev);
  
 -  if (goodix_dev_deinit(dev, &error)) {
-+  // Clear the light here rather than on deactivate: every verify attempt is a
-+  // full activate/deactivate cycle, so switching it off there blinked between
-+  // a failed attempt and its retry. The device stays *open* across those
-+  // retries and is only closed when the system is done with the sensor, which
-+  // is the lifetime the light should track. The write is synchronous, so it
-+  // lands before the interface is released below.
-+  goodix_reset_state(dev);
-+  goodix55x4_clear_led(dev);
-+
-+  // Deactivation already cancels a parked retry; this only guards a close
-+  // that skipped it, so no timer can outlive the device.
-+  g_clear_pointer(&FPI_DEVICE_GOODIXTLS55X4(dev)->retry_timeout,
-+                  g_source_destroy);
-+  FPI_DEVICE_GOODIXTLS55X4(dev)->retry_ssm = NULL;
-+
-+  if (!goodix_dev_deinit(dev, &error)) {
-     fpi_image_device_close_complete(img_dev, error);
+-    fpi_image_device_close_complete(img_dev, error);
++  // A claim/list/release with no activation has no read loop. Never send
++  // 0xae then, or when cancellation already turned the light off.
++  if (!self->led_want_on || self->led_state == GOODIX55X4_LED_OFF) {
++    close_finish(dev, NULL, NULL);
      return;
    }
-@@ -812,6 +1584,10 @@ static void dev_deinit(FpImageDevice *img_dev) {
+ 
+-  fpi_image_device_close_complete(img_dev, NULL);
++  // The write is synchronous but its ACK and reply are not. Drain both,
++  // then the sleep ACK, before releasing USB (Hydrogell 6209d11).
++  self->led_state = GOODIX55X4_LED_UNKNOWN;
++  self->led_want_on = FALSE;
++  goodix_send_protocol(dev, GOODIX_CMD_QUERY_MCU_STATE, payload, sizeof(payload),
++                       NULL, TRUE, 300, TRUE, close_led_done, NULL);
+ }
+ 
  static void dev_activate(FpImageDevice *img_dev) {
    FpDevice *dev = FP_DEVICE(img_dev);
  
@@ -2293,7 +2335,7 @@ index 20db582..10df08b 100644
    fpi_ssm_start(fpi_ssm_new(dev, activate_run_state, ACTIVATE_NUM_STATES),
                  activate_complete);
  }
-@@ -832,13 +1608,68 @@ static void dev_change_state(FpImageDevice *img_dev,
+@@ -832,13 +1641,68 @@ static void dev_change_state(FpImageDevice *img_dev,
  
  static void dev_deactivate(FpImageDevice *img_dev) {
    FpDevice *dev = FP_DEVICE(img_dev);
@@ -2363,7 +2405,7 @@ index 20db582..10df08b 100644
  }
  
  static void
-@@ -855,11 +1686,30 @@ fpi_device_goodixtls55x4_class_init(FpiDeviceGoodixTls55X4Class *class) {
+@@ -855,11 +1719,30 @@ fpi_device_goodixtls55x4_class_init(FpiDeviceGoodixTls55X4Class *class) {
    dev_class->full_name = "Goodix TLS Fingerprint Sensor 55X4";
    dev_class->type = FP_DEVICE_TYPE_USB;
    dev_class->id_table = id_table;
@@ -3091,7 +3133,7 @@ index da9c740..403d0b8 100644
          vs.reserve(size);
          for (std::size_t n = 0; n != size; ++n) {
 diff --git a/libfprint/sigfm/sigfm.cpp b/libfprint/sigfm/sigfm.cpp
-index a5e1cdc..cad1824 100644
+index a5e1cdc..550c836 100644
 --- a/libfprint/sigfm/sigfm.cpp
 +++ b/libfprint/sigfm/sigfm.cpp
 @@ -27,10 +27,13 @@
@@ -3112,7 +3154,7 @@ index a5e1cdc..cad1824 100644
      {
          SigfmImgInfo info;
          in >> info.keypoints >> info.descriptors;
-+        // Guard downstream cv::Point2i conversion and signed geometry math
++        // Guard the ordered match set and downstream geometry math
 +        // against NaN/Inf or out-of-range coordinates in malformed templates
 +        // while keeping a wide margin for any real sensor dimensions.
 +        constexpr float max_coord = 1.0e6f;
@@ -3125,7 +3167,7 @@ index a5e1cdc..cad1824 100644
          return info;
      }
  };
-@@ -61,7 +74,10 @@ struct deserializer<SigfmImgInfo> : public std::true_type {
+@@ -61,21 +74,32 @@ struct deserializer<SigfmImgInfo> : public std::true_type {
  namespace {
  constexpr auto distance_match = 0.75;
  constexpr auto length_match = 0.05;
@@ -3135,9 +3177,20 @@ index a5e1cdc..cad1824 100644
 +// it has no 0/0 case at a quarter turn and no vanishing tolerance near zero.
 +constexpr auto angle_tol_rad = 0.10;
  constexpr auto min_match = 5;
++// Near-coincident SIFT points give unstable rotation estimates.
++constexpr auto min_pair_dist = 3.0;
  struct match {
-     cv::Point2i p1;
-@@ -74,8 +90,14 @@ struct match {
+-    cv::Point2i p1;
+-    cv::Point2i p2;
+-    match(cv::Point2i ip1, cv::Point2i ip2) : p1{ip1}, p2{ip2} {}
+-    match() : p1{cv::Point2i(0, 0)}, p2{cv::Point2i(0, 0)} {}
++    cv::Point2f p1;
++    cv::Point2f p2;
++    match(cv::Point2f ip1, cv::Point2f ip2) : p1{ip1}, p2{ip2} {}
++    match() : p1{cv::Point2f(0, 0)}, p2{cv::Point2f(0, 0)} {}
+     bool operator==(const match& right) const
+     {
+         return std::tie(this->p1, this->p2) == std::tie(right.p1, right.p2);
      }
      bool operator<(const match& right) const
      {
@@ -3154,7 +3207,7 @@ index a5e1cdc..cad1824 100644
      }
  };
  struct angle {
-@@ -94,10 +116,18 @@ SigfmImgInfo* sigfm_copy_info(SigfmImgInfo* info) { return new SigfmImgInfo{*inf
+@@ -94,10 +118,18 @@ SigfmImgInfo* sigfm_copy_info(SigfmImgInfo* info) { return new SigfmImgInfo{*inf
  int sigfm_keypoints_count(SigfmImgInfo* info) { return info->keypoints.size(); }
  unsigned char* sigfm_serialize_binary(SigfmImgInfo* info, int* outlen)
  {
@@ -3177,7 +3230,19 @@ index a5e1cdc..cad1824 100644
  }
  
  SigfmImgInfo* sigfm_deserialize_binary(const unsigned char* bytes, int len)
-@@ -154,31 +184,50 @@ int sigfm_match_score(SigfmImgInfo* frame, SigfmImgInfo* enrolled)
+@@ -130,6 +162,11 @@ SigfmImgInfo* sigfm_extract(const SfmPix* pix, int width, int height)
+ 
+ int sigfm_match_score(SigfmImgInfo* frame, SigfmImgInfo* enrolled)
+ {
++    // The ratio test needs two neighbours. Blank images cannot match.
++    if (!frame || !enrolled || frame->descriptors.rows < 2 ||
++        enrolled->descriptors.rows < 2)
++        return 0;
++
+     try {
+         std::vector<std::vector<cv::DMatch>> points;
+         auto bfm = cv::BFMatcher::create();
+@@ -154,31 +191,50 @@ int sigfm_match_score(SigfmImgInfo* frame, SigfmImgInfo* enrolled)
          std::vector<match> matches{matches_unique.begin(),
                                     matches_unique.end()};
  
@@ -3211,7 +3276,7 @@ index a5e1cdc..cad1824 100644
 +                double length_2 = std::hypot(vec_2[0], vec_2[1]);
 +                double max_len = std::max(length_1, length_2);
 +                double product = length_1 * length_2;
-+                if (max_len <= 0.0 || product <= 0.0) {
++                if (length_1 < min_pair_dist || length_2 < min_pair_dist) {
 +                    continue;
 +                }
  
@@ -3243,7 +3308,7 @@ index a5e1cdc..cad1824 100644
                          match_1, match_2));
                  }
              }
-@@ -188,24 +237,29 @@ int sigfm_match_score(SigfmImgInfo* frame, SigfmImgInfo* enrolled)
+@@ -188,24 +244,29 @@ int sigfm_match_score(SigfmImgInfo* frame, SigfmImgInfo* enrolled)
              return 0;
          }
  
@@ -3282,7 +3347,7 @@ index a5e1cdc..cad1824 100644
      catch (...) {
          return -1;
 diff --git a/libfprint/sigfm/tests.cpp b/libfprint/sigfm/tests.cpp
-index 1b7ae2f..074f4d8 100644
+index 1b7ae2f..0b402c0 100644
 --- a/libfprint/sigfm/tests.cpp
 +++ b/libfprint/sigfm/tests.cpp
 @@ -8,6 +8,7 @@
@@ -3293,7 +3358,16 @@ index 1b7ae2f..074f4d8 100644
  #include <opencv2/opencv.hpp>
  
  namespace cv {
-@@ -135,6 +136,9 @@ TEST_SUITE("binary")
+@@ -98,7 +99,7 @@ TEST_SUITE("binary")
+         pt.octave = 3;
+         pt.response = 3;
+         pt.size = 40;
+-        pt.pt = cv::Point2f{3, 1};
++        pt.pt = cv::Point2f{3.25f, 1.5f};
+ 
+         bin::stream s;
+         s << pt;
+@@ -135,7 +136,101 @@ TEST_SUITE("binary")
          REQUIRE(std::equal(
              info->descriptors.datastart, info->descriptors.dataend,
              info2->descriptors.datastart, info2->descriptors.dataend));
@@ -3303,3 +3377,95 @@ index 1b7ae2f..074f4d8 100644
          sigfm_free_info(info);
          sigfm_free_info(info2);
      }
+ }
++
++TEST_SUITE("matching")
++{
++    TEST_CASE("full-frame match and 90-degree rotation stay within the angle budget")
++    {
++        constexpr auto img_w = 256;
++        constexpr auto img_h = 256;
++        cv::Mat orig(img_h, img_w, CV_8UC1,
++                     const_cast<unsigned char*>(embedded::capture_aes3500));
++        cv::Mat rot90;
++        cv::rotate(orig, rot90, cv::ROTATE_90_CLOCKWISE);
++
++        SigfmImgInfo* info_orig = sigfm_extract(orig.data, img_w, img_h);
++        SigfmImgInfo* info_rot90 = sigfm_extract(rot90.data, rot90.cols, rot90.rows);
++        REQUIRE(info_orig != nullptr);
++        REQUIRE(info_rot90 != nullptr);
++
++        // At most C(4096, 2) consistent pairs, even on a very dense frame.
++        constexpr int ceiling = 4096 * 4095 / 2;
++        CHECK(sigfm_match_score(info_orig, info_orig) == ceiling);
++        const int rotated = sigfm_match_score(info_rot90, info_orig);
++        CHECK(rotated > 72);
++        CHECK(rotated <= ceiling);
++
++        sigfm_free_info(info_orig);
++        sigfm_free_info(info_rot90);
++    }
++
++    TEST_CASE("108x88 patch self, 90-degree rotation, and translation match above threshold")
++    {
++        constexpr auto img_w = 256;
++        constexpr auto img_h = 256;
++        cv::Mat orig(img_h, img_w, CV_8UC1,
++                     const_cast<unsigned char*>(embedded::capture_aes3500));
++        cv::Mat crop_a = orig(cv::Rect(70, 80, 108, 88)).clone();
++        cv::Mat crop_b = orig(cv::Rect(80, 88, 108, 88)).clone();
++        cv::Mat crop_rot90;
++        cv::rotate(crop_a, crop_rot90, cv::ROTATE_90_CLOCKWISE);
++
++        SigfmImgInfo* info_a = sigfm_extract(crop_a.data, crop_a.cols, crop_a.rows);
++        SigfmImgInfo* info_b = sigfm_extract(crop_b.data, crop_b.cols, crop_b.rows);
++        SigfmImgInfo* info_rot90 = sigfm_extract(crop_rot90.data, crop_rot90.cols, crop_rot90.rows);
++        REQUIRE(info_a != nullptr);
++        REQUIRE(info_b != nullptr);
++        REQUIRE(info_rot90 != nullptr);
++
++        CHECK(sigfm_match_score(info_a, info_a) > 72);
++        CHECK(sigfm_match_score(info_rot90, info_a) > 72);
++        CHECK(sigfm_match_score(info_b, info_a) > 72);
++
++        sigfm_free_info(info_a);
++        sigfm_free_info(info_b);
++        sigfm_free_info(info_rot90);
++    }
++
++    TEST_CASE("108x88 blank, disjoint, and mirrored patches do not match")
++    {
++        constexpr auto img_w = 256;
++        constexpr auto img_h = 256;
++        cv::Mat orig(img_h, img_w, CV_8UC1,
++                     const_cast<unsigned char*>(embedded::capture_aes3500));
++        cv::Mat crop_a = orig(cv::Rect(70, 80, 108, 88)).clone();
++        cv::Mat crop_tl = orig(cv::Rect(0, 0, 108, 88)).clone();
++        cv::Mat crop_br = orig(cv::Rect(148, 168, 108, 88)).clone();
++        cv::Mat mirrored;
++        cv::flip(crop_a, mirrored, 1);
++        cv::Mat blank = cv::Mat::zeros(88, 108, CV_8UC1);
++
++        SigfmImgInfo* info_a = sigfm_extract(crop_a.data, crop_a.cols, crop_a.rows);
++        SigfmImgInfo* info_tl = sigfm_extract(crop_tl.data, crop_tl.cols, crop_tl.rows);
++        SigfmImgInfo* info_br = sigfm_extract(crop_br.data, crop_br.cols, crop_br.rows);
++        SigfmImgInfo* info_mirr = sigfm_extract(mirrored.data, mirrored.cols, mirrored.rows);
++        SigfmImgInfo* info_blank = sigfm_extract(blank.data, blank.cols, blank.rows);
++        REQUIRE(info_a != nullptr);
++        REQUIRE(info_tl != nullptr);
++        REQUIRE(info_br != nullptr);
++        REQUIRE(info_mirr != nullptr);
++        REQUIRE(info_blank != nullptr);
++
++        CHECK(sigfm_match_score(info_blank, info_a) == 0);
++        CHECK(sigfm_match_score(info_a, info_blank) == 0);
++        CHECK(sigfm_match_score(info_tl, info_br) == 0);
++        CHECK(sigfm_match_score(info_mirr, info_a) == 0);
++
++        sigfm_free_info(info_a);
++        sigfm_free_info(info_tl);
++        sigfm_free_info(info_br);
++        sigfm_free_info(info_mirr);
++        sigfm_free_info(info_blank);
++    }
++}

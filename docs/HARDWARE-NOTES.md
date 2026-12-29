@@ -2,10 +2,11 @@
 
 Scope: the *current* implementation state - libfprint fork pinned at
 `d1ca62a` (TheWeirdDev/libfprint) inside the community repo pinned at
-`fe27b48`, plus the cumulative local patch
-`patches/libfprint-55a4-local-fixes.patch` (built and validated on live
-hardware 2026-10-20/24). Source references are `path:line` against the
-patched fork's `libfprint/` tree unless noted.
+`5e9081e`, plus the cumulative local patch
+`patches/libfprint-55a4-local-fixes.patch`. Hardware results from
+2026-10-20/24 predate the current matcher and lifecycle changes. Historical
+line numbers refer to that earlier build. Use the symbol names in the
+patched fork's `libfprint/` tree to locate current code.
 
 Example runtime deployment: library at `/opt/libfprint-goodix/lib64`,
 fprintd drop-in `/etc/systemd/system/fprintd.service.d/10-goodix55a4.conf`:
@@ -60,11 +61,11 @@ and every one completes through libfprint's
 | `img_open` | `dev_init` (1282) | `goodix_dev_init()` resets base private state, allocates `transfer_cancel_tkn`, `g_usb_device_claim_interface(0)` (rolling back on failure); resets `led_state` to `UNKNOWN` (no open-time LED write so activation's state-0 NOP owns the command slot); `fpi_image_device_open_complete()`. |
 | `activate` | `dev_activate` (1323) | starts the **activate SSM** (`activate_run_state`, sec 2.3); on success `activate_complete` chains `goodix_tls()` (TLS handshake, sec 2.4) and only then `fpi_image_device_activate_complete()`. |
 | `change_state` | `dev_change_state` (1330) | handles `FPI_IMAGE_DEVICE_STATE_AWAIT_FINGER_ON` -> `scan_start()` (scan SSM, sec 3.3); all other states ignored (finger-off is driven from inside the scan SSM). |
-| `deactivate` | `dev_deactivate` (1344) | `fpi_device_add_timeout(250 ms)` -> **sleep SSM** (0x60 -> 0x92/`0x6c` -> TLS shutdown + `fpi_image_device_deactivate_complete`). The 250 ms delay lets the current scan settle first. |
-| `img_close` | `dev_deinit` (1301) | `goodix_reset_state()`, force LED-off (synchronous write before release), `goodix_dev_deinit()` -> cancels cancellable, `goodix_shutdown_tls()`, `g_usb_device_release_interface()`; `fpi_image_device_close_complete()`. |
+| `deactivate` | `dev_deactivate` | Cancel parked or active scan, wait 250 ms, request LED-off on cancellation, then sleep (0x60, 0x92/0x6c). Both normal and failed sleep tear down TLS and complete deactivation. |
+| `img_close` | `dev_deinit` | Skip LED commands for a claim-only session or an LED already requested off. Otherwise wait for the 0xae ACK and reply, then the 0x60 ACK. LED failure skips sleep. Either failure still leads to `goodix_dev_deinit()` and close completion. |
 
 State machines are GLib `FpiSsm`s: `ACTIVATE_*` (8 states, `goodix55x4.c:189`),
-`SCAN_*` (9, :457), `SCAN_EMPTY_*` (3 sub-SSM, :910), `SLEEP_*` (3, :479),
+`SCAN_*` (9, :457), `SCAN_EMPTY_*` (3 sub-SSM, :910), `SLEEP_*` (4),
 `TLS_HANDSHAKE_STAGE_*` (5, `goodix.c:1539`). Every SSM failure propagates via
 `fpi_ssm_mark_failed()` -> `*_complete(error)`.
 
@@ -316,7 +317,10 @@ LED_ON(0xae) -> FDT_MODE(0x36) -> FDT_DOWN(0x32) -> GET_IMG(0x20)
   (`build_fdt_payload`: `kind, 0x01, 12 x (0x80, threshold)` = 26 B;
   neutral baseline probe table is 24 B; static fallback tables
   `fdt_switch_state_{mode,mode2,down,up}_55X4` are 26 B - 55b4 heritage, used
-  only if learning is off; `55a4` sets `GOODIX_55X4_FLAG_LEARN_FDT`).
+  when no thresholds are available). The 55a4 repeats the probe on each
+  calibration retry. A stable pair commits the latest valid measurement.
+  Exhaustion preserves the last confirmed thresholds on the device object.
+  Without a confirmed set, the latest valid probe serves this activation only.
 - **Host-side finger detect (backstop)**: every scanned frame is diffed
   against the baseline; mean |delta| must reach `touch_diff` (default **300**,
   env `GOODIX55X4_TOUCH_DIFF`, field-calibrated idle ~4-5 / contact ~950) or
@@ -364,7 +368,8 @@ one per stage** - verified live (16 and 24 score-line counts).
   - **score** `sigfm_match_score(frame, enrolled)` (:142-241):
     1. `BFMatcher::knnMatch(k=2)` + Lowe ratio `d1 < 0.75*d2` -> unique
        keypoint pairs; `nb_matched < min_match(5)` -> 0.
-    2. Pair-of-pairs with <=5 % length mismatch -> rotation hypothesis (with
+    2. Subpixel pairs separated by at least 3 px in both images
+       with <=5 % length mismatch -> rotation hypothesis (with
        clamped `asin/acos` to avoid NaN near parallel vectors; bounded at
        `max_angles = 4096` so dense or crafted templates cannot stall the main
        context or overflow `int`).
@@ -373,9 +378,11 @@ one per stage** - verified live (16 and 24 score-line counts).
        (`|delta sin| <= 0.10 rad && |delta cos| <= 0.10 rad`, absolute tolerance -
        the fixed variant). Fully-consistent m keypoints -> ~`C(C(m,2), 2)` -
        quartic growth (m=5->~45, m=6->~105 ...), hence the near-step behavior at
-       any threshold in 24..72. Exceptions -> -1 (match error).
+       any threshold in 24..72. The 64-bit count saturates at `INT_MAX` as a
+       precaution. The current cap limits it to 8,386,560. Exceptions -> -1 (match error).
 - Templates are serialized into `FpPrint` as binary `SigfmImgInfo` blobs
-  (`fp-print.c:730,897-923`).
+  (`fp-print.c:730,897-923`). Stored keypoints already use floating-point
+  coordinates. The scoring change leaves the binary format unchanged.
 
 ### 4.3 The values 24 / 24 and score bounds (exact origins)
 
@@ -511,11 +518,11 @@ consecutive fprintd commands.
 | `DEVICE_CONFIG` == `goodix_55x4_config` | **goodix-fp-dump** `driver_55x4.py:30` (`DEVICE_CONFIG`) | 256-byte MCU/sensor register config blob | **MIT** (goodix-fp-dump `LICENSE`) |
 | whitebox PSK provisioning (`provision_psk.py`, `write_psk(0xbb010003, PSK_WHITE_BOX)`) | goodix-fp-dump `driver_55x4.py:63-70` + community `scripts/` | one-time NVM key write (C driver only *checks*, never writes) | MIT |
 | research helpers (`probe_psk.py`, `dump_snapshot.py` ...) | goodix-fp-dump / community repo | read-only device probes | MIT / repo scripts |
-| community protocol/technical docs | Hydrogell/goodix-27c6-55a4-fingerprint-linux | protocol facts, thresholds, knob descriptions - **linked upstream, not vendored** (no license stated upstream) | upstream terms |
+| community protocol/technical docs | Hydrogell/goodix-27c6-55a4-fingerprint-linux | protocol facts, thresholds, knob descriptions - linked upstream at `5e9081e` | LGPL-2.1 |
 | libfprint core (`fp-*`, `fpi-*`, `fpi-usb-transfer`, `fpi-assembling`, NBIS/Bozorth3 plumbing) | libfprint upstream | base classes, GTask/GUsbDevice async, assembler | LGPL-2.1+ |
 | OpenCV (SIFT, BFMatcher) | opencv project (host package; `opencv4.pc` alias for Arch's `opencv5.pc`) | feature extract/match | Apache-2.0 |
 | OpenSSL TLS-PSK server | openssl | localhost TLS terminating the sensor's session | Apache-2.0 |
-| this patch's local fixes (`read_pending`/on-demand IN, 0xd0 reimage, LED 3-state cache, calibration guard, FDT threshold learning, percentile squash, SIGFM correctness fixes & bounds, quality gate, reassembly cap, input hardening, env/baked tunables, USB runtime-PM wake-reset, async-lifecycle robustness: TLS serve-thread join & socket deadlines, scan/activate/sleep error-path completion incl. TLS teardown on sleep failure, enroll-retry FDT-up continuation, cancelled-transfer handling, capture-data single-ownership transfer + cleanup, allocator unification, disconnect-teardown receive-state + `session_gen` guard) | original work on top of the pinned fork, recorded in `patches/libfprint-55a4-local-fixes.patch` (13 files, +1796/-294 on top of `d1ca62a`) | - | LGPL-2.1+ (same as the code it patches) |
+| this patch's local fixes (`read_pending`/on-demand IN, 0xd0 reimage, LED 3-state cache, calibration guard, FDT threshold learning, percentile squash, SIGFM correctness fixes & bounds, quality gate, reassembly cap, input hardening, env/baked tunables, USB runtime-PM wake-reset, async-lifecycle robustness: TLS serve-thread join & socket deadlines, scan/activate/sleep error-path completion incl. TLS teardown on sleep failure, enroll-retry FDT-up continuation, cancelled-transfer handling, capture-data single-ownership transfer + cleanup, allocator unification, disconnect-teardown receive-state + `session_gen` guard) | includes adaptations from Hydrogell `6209d11` (see NOTICE), recorded in `patches/libfprint-55a4-local-fixes.patch` (13 files, +1936/-303 on top of `d1ca62a`) | - | LGPL-2.1+ (same as the code it patches) |
 
 ---
 
@@ -538,6 +545,8 @@ struct _FpiDeviceGoodixTls55X4 {
   // Per-zone finger-detect thresholds measured from this sensor (see above).
   guint8 fdt_thresholds[GOODIX55X4_FDT_ZONES];
   gboolean fdt_thresholds_valid;
+  guint8 cal_thresholds[GOODIX55X4_FDT_ZONES];
+  gboolean cal_thresholds_valid;
 
   // The background frame is valid for the whole activation. ...
   gboolean empty_img_valid;

@@ -12,7 +12,61 @@
 #include <glib.h>
 
 #include "drivers/goodixtls/goodix.c"     // receive path + deinit contract
-#include "drivers/goodixtls/goodix55x4.c" // concrete device type
+
+// Record shutdown commands without submitting transfers to a real bus.
+// Keep goodix.c above intact for the receive/teardown checks below.
+static GoodixCmdCallback led_done;
+static GoodixNoneCallback sleep_done;
+static gpointer led_data, sleep_data;
+static gboolean cancelled;
+static int releases, completions;
+static gboolean enrolling;
+static int retry_reports, finger_off;
+
+static void record_retry(FpImageDevice *dev, FpDeviceRetry reason) {
+  g_assert_true(enrolling);
+  g_assert_cmpint(reason, ==, FP_DEVICE_RETRY_CENTER_FINGER);
+  retry_reports++;
+}
+
+static void record_finger(FpImageDevice *dev, gboolean present);
+
+static void record_led(FpDevice *dev, guint8 cmd, guint8 *payload, guint16 len,
+                       GDestroyNotify destroy, gboolean checksum, guint timeout,
+                       gboolean reply, GoodixCmdCallback callback, gpointer data) {
+  g_assert_cmpuint(cmd, ==, GOODIX_CMD_QUERY_MCU_STATE);
+  g_assert_cmpuint(timeout, >, 0);
+  g_assert_true(reply);
+  g_assert_cmpuint(len, ==, 3);
+  g_assert_cmpuint(payload[0], ==, 1);
+  led_data = data;
+  led_done = callback;
+}
+
+static void record_sleep(FpDevice *dev, guint8 delay, GoodixNoneCallback callback,
+                         gpointer data) {
+  sleep_data = data;
+  sleep_done = callback;
+}
+
+#define goodix_send_protocol record_led
+#define fpi_device_get_current_action(dev) \
+  (enrolling ? FPI_DEVICE_ACTION_ENROLL : fpi_device_get_current_action(dev))
+#define fpi_image_device_retry_scan record_retry
+#define fpi_image_device_report_finger_status record_finger
+#define fpi_device_action_is_cancelled(dev) cancelled
+#define goodix_send_mcu_switch_to_sleep_mode record_sleep
+#define goodix_dev_deinit(dev, error) ((void) ++releases)
+#define fpi_image_device_close_complete(dev, error) ((void) ++completions)
+#include "drivers/goodixtls/goodix55x4.c"
+#undef goodix_send_protocol
+#undef fpi_device_get_current_action
+#undef fpi_image_device_retry_scan
+#undef fpi_image_device_report_finger_status
+#undef fpi_device_action_is_cancelled
+#undef goodix_send_mcu_switch_to_sleep_mode
+#undef goodix_dev_deinit
+#undef fpi_image_device_close_complete
 
 static int failures = 0;
 static int terminal_cb_calls = 0;
@@ -60,9 +114,122 @@ static void terminal_err_cb(FpDevice *dev, guint8 *data, guint16 length,
     }                                                                        \
   } while (0)
 
+static void record_finger(FpImageDevice *dev, gboolean present) {
+  g_assert_false(present);
+  g_assert_null(FPI_DEVICE_GOODIXTLS55X4(dev)->active_scan_ssm);
+  finger_off++;
+}
+
+static void test_enroll_retry(FpiDeviceGoodixTls55X4 *self) {
+  FpDevice *dev = FP_DEVICE(self);
+  enrolling = TRUE;
+  FpiSsm *ssm = fpi_ssm_new(dev, retry_ssm_state, SCAN_STAGE_NUM);
+  self->active_scan_ssm = ssm;
+  fpi_ssm_start(ssm, scan_complete);
+  fpi_ssm_jump_to_state(ssm, SCAN_STAGE_GET_IMG);
+  scan_fail_retry(dev, ssm, FP_DEVICE_RETRY_CENTER_FINGER);
+  g_assert_true(self->active_scan_ssm == ssm);
+  CHECK(retry_reports == 1 && fpi_ssm_get_cur_state(ssm) == SCAN_STAGE_SWITCH_TO_FDT_MODE2,
+        "enroll retry must report once and continue to the lift sequence");
+  // Simulate completion of the intervening USB commands.
+  fpi_ssm_jump_to_state(ssm, SCAN_STAGE_SWITCH_TO_FDT_DONE);
+  scan_run_state(ssm, dev);
+  CHECK(finger_off == 1, "enroll retry must report lift after clearing the scan");
+  enrolling = FALSE;
+}
+
+static void test_sleep_led(FpiDeviceGoodixTls55X4 *self) {
+  FpDevice *dev = FP_DEVICE(self);
+  for (int cancel = 0; cancel <= 1; cancel++) {
+    cancelled = cancel;
+    led_done = NULL;
+    sleep_done = NULL;
+    self->led_state = GOODIX55X4_LED_ON;
+    self->led_want_on = TRUE;
+    FpiSsm *ssm = fpi_ssm_new(dev, sleep_run_state, SLEEP_STAGE_NUM);
+    fpi_ssm_start(ssm, retry_ssm_done);
+    if (cancel) {
+      g_assert_nonnull(led_done);
+      g_assert_true(led_data == ssm);
+      CHECK(!sleep_done, "cancel must await LED-off before sleep");
+      led_done(dev, NULL, 0, led_data, NULL);
+      CHECK(self->led_state == GOODIX55X4_LED_OFF, "cancel must switch off LED");
+    } else {
+      CHECK(!led_done, "normal verify retries must keep LED steady");
+    }
+    CHECK(sleep_done && sleep_data == ssm, "sleep must follow the LED stage");
+    fpi_ssm_mark_completed(ssm);
+  }
+}
+
+static void test_close(FpiDeviceGoodixTls55X4 *self) {
+  FpDevice *dev = FP_DEVICE(self);
+  dev_deinit(FP_IMAGE_DEVICE(dev));
+  CHECK(!led_done && releases == 1 && completions == 1,
+        "claim-only close must not start an LED command");
+
+  for (int failure = 0; failure <= 2; failure++) {
+    releases = completions = 0;
+    led_done = NULL;
+    sleep_done = NULL;
+    self->led_state = GOODIX55X4_LED_ON;
+    self->led_want_on = TRUE;
+    dev_deinit(FP_IMAGE_DEVICE(dev));
+    g_assert_nonnull(led_done);
+    g_assert_null(led_data);
+    CHECK(!releases && !completions && !sleep_done, "close must await LED");
+    led_done(dev, NULL, 0, NULL, failure == 1 ?
+             g_error_new_literal(G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "LED") : NULL);
+    if (failure != 1) {
+      g_assert_nonnull(sleep_done);
+      g_assert_null(sleep_data);
+      CHECK(!releases && !completions, "close must await sleep ACK");
+      sleep_done(dev, NULL, failure == 2 ?
+                 g_error_new_literal(G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "sleep") : NULL);
+    } else {
+      CHECK(!sleep_done, "failed LED must skip sleep");
+    }
+    CHECK(releases == 1 && completions == 1, "close must release and complete once");
+  }
+}
+
+static void test_calibration(FpiDeviceGoodixTls55X4 *self) {
+  FpDevice *dev = FP_DEVICE(self);
+  guint8 frame[GOODIX55X4_RAW_FRAME_SIZE] = {0};
+  guint8 probe[GOODIX55X4_FDT_REPLY_HDR + GOODIX55X4_FDT_ZONES * 2] = {0};
+  guint8 payload[GOODIX55X4_FDT_PAYLOAD_LEN];
+  FpiSsm *ssm = fpi_ssm_new(dev, retry_ssm_state, SCAN_EMPTY_NUM);
+  fpi_ssm_start(ssm, retry_ssm_done);
+  retry_calibration(dev, ssm);
+  CHECK(fpi_ssm_get_cur_state(ssm) == SCAN_EMPTY_FDT_BASELINE,
+        "retry must repeat the FDT probe");
+  probe[GOODIX55X4_FDT_REPLY_HDR] = 80;
+  check_fdt_baseline(dev, probe, sizeof(probe), ssm, NULL);
+  CHECK(!self->fdt_thresholds_valid, "unconfirmed thresholds must stay provisional");
+  decode_frame(self->cal_prev, frame);
+  self->cal_have_prev = TRUE;
+  on_scan_empty_img(dev, frame, sizeof(frame), ssm, NULL);
+  CHECK(self->fdt_thresholds_valid && self->fdt_thresholds[0] == 40,
+        "stable calibration must commit the measured thresholds");
+
+  goodix55X4_reset_state(self);
+  probe[GOODIX55X4_FDT_REPLY_HDR] = 100;
+  learn_fdt_thresholds(self, probe, sizeof(probe));
+  self->cal_attempts = GOODIX55X4_CAL_MAX_ATTEMPTS - 1;
+  ssm = fpi_ssm_new(dev, retry_ssm_state, SCAN_EMPTY_NUM);
+  fpi_ssm_start(ssm, retry_ssm_done);
+  fpi_ssm_jump_to_state(ssm, SCAN_EMPTY_GET_IMG);
+  on_scan_empty_img(dev, frame, sizeof(frame), ssm, NULL);
+  build_fdt_payload(self, 0x0c, payload);
+  CHECK(payload[3] == 40, "retry exhaustion must keep the confirmed thresholds");
+  learn_fdt_thresholds(self, probe, 2);
+  CHECK(!self->cal_thresholds_valid, "short probe must invalidate the pending measurement");
+}
+
 int main(void) {
   FpiDeviceGoodixTls55X4 *gdev =
-      g_object_new(fpi_device_goodixtls55x4_get_type(), NULL);
+      g_object_new(fpi_device_goodixtls55x4_get_type(), "fpi-driver-data",
+                   (guint64)GOODIX_55X4_FLAG_LEARN_FDT, NULL);
   FpDevice *dev = FP_DEVICE(gdev);
   FpiDeviceGoodixTlsPrivate *priv =
       fpi_device_goodixtls_get_instance_private((FpiDeviceGoodixTls *)gdev);
@@ -200,6 +367,10 @@ int main(void) {
             retry_ssm_code == FP_DEVICE_RETRY_CENTER_FINGER,
         "scan_fail_retry must deliver FP_DEVICE_RETRY_CENTER_FINGER on non-enroll");
 
+  test_enroll_retry(gdev);
+  test_calibration(gdev);
+  test_close(gdev);
+  test_sleep_led(gdev);
   g_clear_object(&priv->transfer_cancel_tkn);
   g_object_unref(gdev);
 

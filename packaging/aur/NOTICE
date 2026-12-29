@@ -43,10 +43,15 @@ patch itself; the patch applies on top of the pinned sources listed below.
    License: LGPL-2.1-or-later
 
 7. Hydrogell/goodix-27c6-55a4-fingerprint-linux (github.com/Hydrogell)
-   Used for: the pinned build harness (setup.sh) and community protocol
-   documentation, which this repository links to rather than vendors
-   License: LGPL-2.1 (LICENSE file in that repository at the pinned
-   commit fe27b4812d60b4709d3dfb2b72f1e1f2704ede18).
+   Build harness and community protocol documentation at
+   5e9081e3f7470ca70fc0f64c65459d9dbf3fde81. Includes the Meson udev
+   metadata fix from okedialf (PR #7, 7f06625).
+   Adapted from Hydrogell 6209d11fe78e7fa6a562ed874d7dbf05bc7fc186:
+   SIGFM subpixel geometry, minimum pair distance and matching tests,
+   FDT re-probing and threshold retention, cancellation LED handling
+   and ordered close. Local changes retain the angle cap and the
+   existing open, sleep, TLS and transfer-generation safeguards.
+   License: LGPL-2.1 (LICENSE at the pinned commit).
 
 8. OpenCV (SIFT feature extraction, BFMatcher)
    License: Apache-2.0 (system dependency, not redistributed here)

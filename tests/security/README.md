@@ -16,7 +16,7 @@ the same sources the production library is built from.
 | `fuzz_sigfm_blob.cpp` (F3) | `sigfm_deserialize_binary()` - every stored print is deserialized on verify | malformed blobs return `NULL` (no exception crosses the C ABI, no OOB read, no attacker-sized allocation); valid blobs survive a reserialize round trip |
 | `test_err_from_ssl.c` (F4) | `err_from_ssl()` - every TLS failure | empty and populated OpenSSL error queues both produce a valid GLib error (registered domain, g_malloc'd message) |
 | `test_print_image_ownership.cpp` (F5) | `fpi_print_add_from_image()` <-> `fp_image_finalize` `SigfmImgInfo` ownership - every print/image teardown order | exactly one owner frees the info: an image added to a print hands it over (ownership steal), images never added free it themselves; three teardown orders (production, reversed, never-attached) run leak- and double-free-free |
-| `test_receive_teardown.c` (F6) | `goodix_dev_deinit()` / `goodix_receive_data_cb()` / `scan_fail_retry()` - close vs straggler bulk-IN completions, session-generation isolation, and retry frame cleanup | after close no receive state or cancellable survives (buffer NULL, length 0, inited/read_pending cleared); late completions from closed or prior sessions are dropped before touching `read_pending` or reassembly; retry rejection frees `self->frames` without clearing calibration |
+| `test_receive_teardown.c` (F6) | `goodix_dev_deinit()` / `goodix_receive_data_cb()` / `scan_fail_retry()` - close vs straggler bulk-IN completions, session-generation isolation, and retry frame cleanup | after close no receive state or cancellable survives (buffer NULL, length 0, inited/read_pending cleared); late completions from closed or prior sessions are dropped before touching `read_pending` or reassembly; retry rejection frees `self->frames` without clearing calibration. A simulated enrollment retry continues to the lift sequence and releases the scan before reporting finger-off. FDT retries preserve confirmed thresholds. Simulated shutdown checks LED handling on cancellation, command order and one release on success or timeout |
 | `test_tls_and_lifecycle.c` (F7) | `goodix_tls_server_init()` / `goodix_tls_server_deinit()`, `goodix_decode_protocol()`, `fp_print_deserialize()` | TLS sockets configure `SO_RCVTIMEO`/`SO_SNDTIMEO`, partial-init teardown is safe, `protocol->length == 0` is rejected, and `<= 3`-byte stored prints return `NULL` + `GError` instead of aborting |
 
 ## Running
@@ -29,7 +29,8 @@ exact compile flags from its `compile_commands.json`):
 #   PKG_CONFIG_PATH=../gx55a4-work/pkgconfig-compat${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
 CC=clang CXX=clang++ meson setup <tree>/build-asan <tree> \
     -Db_sanitize=address,undefined -Db_lundef=false -Ddoc=false \
-    -Dintrospection=false
+    -Dintrospection=false -Ddrivers=goodixtls55x4 -Dinstalled-tests=false \
+    -Dudev_rules=disabled -Dudev_hwdb=disabled
 ninja -C <tree>/build-asan
 
 tests/security/run.sh verify   # full green run (bounded fuzzing + doctest)
