@@ -29,7 +29,9 @@ if ! pkg-config --exists opencv4 && pkg-config --exists opencv5; then
     cp "$(pkg-config --variable=pcfiledir opencv5)/opencv5.pc" "$RUNNER_TEMP/opencv4.pc"
     export PKG_CONFIG_PATH="$RUNNER_TEMP${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 fi
-meson setup "$tree/build" "$tree" --buildtype=release "${options[@]}"
+# Match makepkg's effective -O2. Meson's release preset alone uses -O3,
+# where GCC 16 diagnoses an inlined std::vector::erase in binary.hpp.
+meson setup "$tree/build" "$tree" -Doptimization=2 -Ddebug=false "${options[@]}"
 ninja -C "$tree/build"
 test -f "$tree/build/libfprint/libfprint-2.so.2.0.0"
 "$tree/build/libfprint/sigfm/sigfm-tests"
