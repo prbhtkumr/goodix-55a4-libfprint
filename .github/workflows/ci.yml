@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Reject tracked captures and check AUR sources
+        run: bash tests/ci/check-sources.sh
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck python3-gi
+      - name: ShellCheck
+        run: |
+          git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
+          shellcheck -s bash --severity=warning packaging/aur/*.install
+          # makepkg consumes metadata, defines srcdir/pkgdir and enables errexit.
+          shellcheck -s bash --severity=warning -e SC2034,SC2154,SC2164 packaging/aur/PKGBUILD
+      - name: Python syntax and hardware-free tests
+        run: |
+          /usr/bin/python3 -m compileall -q scripts tests
+          /usr/bin/python3 -m unittest discover -s tests -p test_hardware.py -v
+
+  build:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['ubuntu:24.04', 'fedora:latest', 'archlinux:base']
+    container: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Ubuntu dependencies
+        if: matrix.image == 'ubuntu:24.04'
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git meson ninja-build \
+            gcc g++ clang libclang-rt-dev cmake pkg-config libglib2.0-dev libgusb-dev \
+            libusb-1.0-0-dev libnss3-dev libssl-dev libcairo2-dev libpixman-1-dev \
+            libgudev-1.0-dev libopencv-dev doctest-dev
+      - name: Fedora dependencies
+        if: matrix.image == 'fedora:latest'
+        run: |
+          dnf install -y git meson ninja-build gcc gcc-c++ cmake pkgconf-pkg-config \
+            libgusb-devel libusb1-devel nss-devel openssl-devel cairo-devel glib2-devel \
+            opencv-devel libgudev-devel pixman-devel doctest-devel
+      - name: Arch dependencies
+        if: matrix.image == 'archlinux:base'
+        run: |
+          pacman -Syu --noconfirm --needed base-devel git meson ninja cmake glib2-devel \
+            libgusb libusb nss openssl cairo pixman libgudev opencv doctest
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Regenerate AUR metadata as an unprivileged user
+        if: matrix.image == 'archlinux:base'
+        run: |
+          useradd -m builder
+          cp packaging/aur/PKGBUILD packaging/aur/*.install /home/builder/
+          cd /home/builder
+          runuser -u builder -- makepkg --printsrcinfo | diff -u "$GITHUB_WORKSPACE/packaging/aur/.SRCINFO" -
+      - name: Check pinned patch, build and run sigfm-tests
+        run: bash tests/ci/build.sh release
+      - name: Verify existing regressions with ASan and UBSan
+        if: matrix.image == 'ubuntu:24.04'
+        run: bash tests/ci/build.sh verify

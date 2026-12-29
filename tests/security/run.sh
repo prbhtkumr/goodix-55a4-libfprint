@@ -95,9 +95,14 @@ FPI_PRINT_CFLAGS="$(cflags fpi-print.c | sed -E 's/-std=(gnu|c)[0-9]+//g')"
 
 DRV="$TREE/libfprint/drivers/goodixtls"
 GLIB_LIBS="$(pkg-config --libs glib-2.0 gobject-2.0 gio-2.0 gusb libusb-1.0 libssl libcrypto)"
-FP_LIB="-L$BUILD/libfprint -Wl,-rpath,$BUILD/libfprint -lfprint-private -lfprint-2 -lnbis"
+FP_LIB="-L$BUILD/libfprint -Wl,-rpath,$BUILD/libfprint -lfprint-private -lfprint-2 -lnbis -lm"
 # Only the modules sigfm uses; the full opencv4 set drags in viz/vtk.
-OCV_LIBS="-lopencv_core -lopencv_imgproc -lopencv_features -lopencv_flann"
+if pkg-config --atleast-version=5 opencv4; then
+  OCV_FEATURES=-lopencv_features
+else
+  OCV_FEATURES=-lopencv_features2d
+fi
+OCV_LIBS="-lopencv_core -lopencv_imgproc $OCV_FEATURES -lopencv_flann"
 
 do_build() {
   echo "== compiling driver TUs (ASan/UBSan) =="
