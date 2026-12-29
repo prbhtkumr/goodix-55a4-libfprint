@@ -13,19 +13,32 @@ build harness at `5e9081e3f7470ca70fc0f64c65459d9dbf3fde81`, which in turn
 builds TheWeirdDev's libfprint fork (`55b4-experimental`) at `d1ca62a`, home
 of the Goodix TLS driver family and the SIGFM matcher. On top of that base,
 [`patches/libfprint-55a4-local-fixes.patch`](patches/libfprint-55a4-local-fixes.patch)
-carries the fixes in this repository (13 files, +1936/-303). This is a
+carries the fixes in this repository (14 files, +2023/-303). This is a
 community project extending upstream libfprint Goodix TLS support, informed by
 USB protocol analysis and hardware observation for Linux interoperability.
 
+### Check your hardware first
+
+Confirm your laptop has the Goodix `27c6:55a4` USB reader before installing:
+
+```sh
+lsusb -d 27c6:55a4
+```
+
+If that prints nothing, this package is not for your sensor.
+
 ## Status
 
-The previous Arch build (`1.94.6-5`) completed enrollment, verification,
-cancellation and recovery on one reader. One of three deliberately shifted
-presses missed. The enrollment retry path and system suspend/resume still
-need hardware coverage. Repeat the [guided check](#guided-hardware-check)
-on `1.94.6-6` before deployment. Its matcher, calibration and shutdown
-behavior changed. **Existing prints keep their format.** Keypoints already
-store floating-point coordinates, so this update requires no re-enrollment.
+`1.94.6-6` completed fresh enrollment, verification, cancellation and recovery
+on one reader (in dry-finger conditions, some single presses missed; offline
+benchmarks across 2,309 real-image pairs confirmed no matcher regression vs.
+`1.94.6-5`). `1.94.6-7` adds one-shot cancellation draining in the transport
+layer so late `0x36`/`0x34`/`0x20` packets arriving during deactivation are
+silently dropped instead of logging warnings or colliding with sleep. Repeat
+the [guided check](#guided-hardware-check) on `1.94.6-7` before deployment.
+The enrollment retry path and system suspend/resume still need hardware
+coverage. **Existing prints keep their format.** Keypoints already store
+floating-point coordinates, so this update requires no re-enrollment.
 
 The driver retries a failed wake-up write after a USB reset. The Arch package
 also ships a separate hwdb override to disable runtime autosuspend for this
@@ -94,8 +107,11 @@ sensor. A runtime USB wake-up and a full system resume are separate tests.
   - **Leaks are plugged**: a cancelled read's `GError` and the matcher's
     per-capture sub-print allocation are freed.
 - **Quiet logging and safe cancellation**: per-scan progress goes to the
-  debug log (`G_MESSAGES_DEBUG=all`) instead of the journal, and a scan
-  cancelled while waiting to retry cannot wake up during device sleep.
+  debug log (`G_MESSAGES_DEBUG=all`) instead of the journal. A scan cancelled
+  while waiting to retry cannot wake up during device sleep, and an in-flight
+  scan command cancelled during deactivation drains its trailing MCU ACK or
+  reply once instead of logging unexpected-reply warnings or colliding with
+  subsequent sleep commands.
 - **Tunables**: environment knobs for enrollment stages, match threshold,
   touch-diff and contrast gates (table below). Defaults are based on earlier single-unit testing.
 
@@ -122,8 +138,16 @@ fprintd while this package is active. Do not install it on a machine that needs
 a different reader.
 
 The package does not provision the sensor; the one-time step below is still
-required. See [`packaging/aur/README.md`](packaging/aur/README.md) for upgrade,
-removal, and packaging-maintenance notes.
+required. To remove the package cleanly (preserving enrolled prints and
+restoring the distro's `libfprint`):
+
+```sh
+sudo pacman -R libfprint-goodix55a4
+```
+
+After a system OpenCV or OpenSSL soname upgrade, rebuild and reinstall with
+`makepkg -Cfsi`. See [`packaging/aur/README.md`](packaging/aur/README.md) for
+upgrade, removal, and packaging-maintenance notes.
 
 ### One-time sensor provisioning (requires root, either install method)
 
@@ -132,9 +156,11 @@ fixed, publicly-known "whitebox" key blob into the sensor's NVM (slot
 `0xbb010003`) so the sensor accepts the driver's TLS-PSK handshake. The key is
 not device-specific and not derived from anyone's hardware: it has shipped in
 [goodix-fp-dump](https://github.com/goodix-fp-linux-dev/goodix-fp-dump) for years. NVM writes
-are permanent, though, so double-check you are on the intended device. The C
+are permanent, though, so double-check `lsusb -d 27c6:55a4` first. The C
 driver never writes keys itself: it only verifies and refuses to activate if
-the expected key is absent.
+the expected key is absent (if you have never provisioned this sensor on Linux,
+activation will fail on PSK verification until you run the upstream one-time
+provisioning step).
 
 Then enrol and verify normally:
 
@@ -142,6 +168,16 @@ Then enrol and verify normally:
 fprintd-enroll
 fprintd-verify
 ```
+
+### Desktop & PAM setup
+
+Installing this driver does **not** edit `/etc/pam.d/`. On KDE Plasma and
+GNOME, enroll your fingers in System Settings (or `fprintd-enroll`) and the
+desktop lock screen uses its own dedicated fingerprint PAM stack alongside
+password unlock—no manual PAM edits are needed. Avoid blindly adding
+`auth sufficient pam_fprintd.so` to shared `system-auth` files without reading
+the [PAM FAQ entry](#faq) first, or password prompts will stall waiting for a
+fingerprint timeout.
 
 ### Alternative: manual build (developers)
 
@@ -372,6 +408,7 @@ docs/HARDWARE-NOTES.md                      USB protocol, register and field not
 docs/descriptors-55a4.txt                   live USB descriptor dump of the sensor
 packaging/aur/                              55a4-only AUR package skeleton
 tests/security/                             security fuzzing and regression suites
+SECURITY.md                                 threat model and vulnerability reporting
 LICENSE                                     LGPL-2.1-or-later
 NOTICE                                      third-party attributions
 ```

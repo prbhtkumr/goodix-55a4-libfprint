@@ -19,9 +19,18 @@ static GoodixCmdCallback led_done;
 static GoodixNoneCallback sleep_done;
 static gpointer led_data, sleep_data;
 static gboolean cancelled;
-static int releases, completions;
+static int releases, completions, deactivations;
 static gboolean enrolling;
 static int retry_reports, finger_off;
+static GSource *last_dev_timeout;
+
+static GSource *record_dev_timeout(FpDevice *dev, guint interval,
+                                   FpTimeoutFunc func, gpointer user_data,
+                                   GDestroyNotify destroy_notify) {
+  last_dev_timeout =
+      fpi_device_add_timeout(dev, interval, func, user_data, destroy_notify);
+  return last_dev_timeout;
+}
 
 static void record_retry(FpImageDevice *dev, FpDeviceRetry reason) {
   g_assert_true(enrolling);
@@ -49,24 +58,34 @@ static void record_sleep(FpDevice *dev, guint8 delay, GoodixNoneCallback callbac
   sleep_done = callback;
 }
 
+static void record_deactivate_complete(FpImageDevice *dev, GError *error) {
+  (void)dev;
+  deactivations++;
+  g_clear_error(&error);
+}
+
 #define goodix_send_protocol record_led
 #define fpi_device_get_current_action(dev) \
   (enrolling ? FPI_DEVICE_ACTION_ENROLL : fpi_device_get_current_action(dev))
 #define fpi_image_device_retry_scan record_retry
 #define fpi_image_device_report_finger_status record_finger
 #define fpi_device_action_is_cancelled(dev) cancelled
+#define fpi_device_add_timeout record_dev_timeout
 #define goodix_send_mcu_switch_to_sleep_mode record_sleep
 #define goodix_dev_deinit(dev, error) ((void) ++releases)
 #define fpi_image_device_close_complete(dev, error) ((void) ++completions)
+#define fpi_image_device_deactivate_complete record_deactivate_complete
 #include "drivers/goodixtls/goodix55x4.c"
 #undef goodix_send_protocol
 #undef fpi_device_get_current_action
 #undef fpi_image_device_retry_scan
 #undef fpi_image_device_report_finger_status
 #undef fpi_device_action_is_cancelled
+#undef fpi_device_add_timeout
 #undef goodix_send_mcu_switch_to_sleep_mode
 #undef goodix_dev_deinit
 #undef fpi_image_device_close_complete
+#undef fpi_image_device_deactivate_complete
 
 static int failures = 0;
 static int terminal_cb_calls = 0;
@@ -226,6 +245,229 @@ static void test_calibration(FpiDeviceGoodixTls55X4 *self) {
   CHECK(!self->cal_thresholds_valid, "short probe must invalidate the pending measurement");
 }
 
+static int drain_cb_calls;
+static guint16 drain_cb_last_len;
+static void record_drain_cb(FpDevice *dev, guint8 *data, guint16 length,
+                            gpointer user_data, GError *error) {
+  (void)dev;
+  (void)data;
+  (void)user_data;
+  drain_cb_calls++;
+  drain_cb_last_len = length;
+  g_clear_error(&error);
+}
+
+static void feed_protocol_msg(FpDevice *dev, guint8 cmd, const guint8 *payload,
+                              guint16 payload_len) {
+  guint8 *proto = NULL;
+  guint32 proto_len = 0;
+  goodix_encode_protocol(cmd, payload, payload_len, TRUE, FALSE, &proto,
+                         &proto_len);
+  goodix_receive_protocol(dev, proto, proto_len);
+  g_free(proto);
+}
+
+static void feed_ack_msg(FpDevice *dev, guint8 acked_cmd) {
+  GoodixAck ack = {.cmd = acked_cmd, .always_true = TRUE, .has_no_config = FALSE};
+  feed_protocol_msg(dev, GOODIX_CMD_ACK, (const guint8 *)&ack, sizeof(ack));
+}
+
+static void test_deactivate_cancel_drain(FpiDeviceGoodixTls55X4 *self) {
+  FpDevice *dev = FP_DEVICE(self);
+  FpiDeviceGoodixTlsPrivate *priv =
+      fpi_device_goodixtls_get_instance_private((FpiDeviceGoodixTls *)self);
+  guint8 fdt_payload[28] = {0};
+
+  // 1. Post-ACK 0x36 cancelled by dev_deactivate(): late 0x36 reply drains
+  // silently once, while a second unexpected 0x36 still warns.
+  FpiSsm *ssm = fpi_ssm_new(dev, retry_ssm_state, SCAN_STAGE_NUM);
+  self->active_scan_ssm = ssm;
+  fpi_ssm_start(ssm, scan_complete);
+  fpi_ssm_jump_to_state(ssm, SCAN_STAGE_SWITCH_TO_FDT_MODE2);
+  GoodixCallbackInfo *cb = g_new0(GoodixCallbackInfo, 1);
+  cb->callback = G_CALLBACK(check_none_cmd);
+  cb->user_data = ssm;
+  priv->cmd = GOODIX_CMD_MCU_SWITCH_TO_FDT_MODE;
+  priv->ack = FALSE;
+  priv->reply = TRUE;
+  priv->callback = goodix_receive_default;
+  priv->user_data = cb;
+
+  last_dev_timeout = NULL;
+  dev_deactivate(FP_IMAGE_DEVICE(dev));
+  CHECK(self->active_scan_ssm == NULL, "dev_deactivate must clear active_scan_ssm");
+  CHECK(priv->drain_cmd == GOODIX_CMD_MCU_SWITCH_TO_FDT_MODE &&
+            !priv->drain_ack && priv->drain_reply,
+        "dev_deactivate must arm one-shot reply drain for post-ACK 0x36");
+  CHECK(last_dev_timeout != NULL, "dev_deactivate must schedule sleep_start");
+  g_clear_pointer(&last_dev_timeout, g_source_destroy);
+
+  feed_protocol_msg(dev, GOODIX_CMD_MCU_SWITCH_TO_FDT_MODE, fdt_payload,
+                    sizeof(fdt_payload));
+  CHECK(priv->drain_cmd == 0 && !priv->drain_ack && !priv->drain_reply,
+        "late 0x36 reply must clear drain state");
+
+  g_test_expect_message("libfprint", G_LOG_LEVEL_WARNING,
+                        "*Didn't excpect a reply for command: 0x36");
+  feed_protocol_msg(dev, GOODIX_CMD_MCU_SWITCH_TO_FDT_MODE, fdt_payload,
+                    sizeof(fdt_payload));
+  g_test_assert_expected_messages();
+
+  // 2. Pre-ACK 0x36 cancelled by dev_deactivate() interleaved with 0x60 sleep:
+  // cancelled 0x36 ACK + reply drain silently while 0x60 completes cleanly.
+  ssm = fpi_ssm_new(dev, retry_ssm_state, SCAN_STAGE_NUM);
+  self->active_scan_ssm = ssm;
+  fpi_ssm_start(ssm, scan_complete);
+  fpi_ssm_jump_to_state(ssm, SCAN_STAGE_SWITCH_TO_FDT_MODE);
+  cb = g_new0(GoodixCallbackInfo, 1);
+  cb->callback = G_CALLBACK(check_none_cmd);
+  cb->user_data = ssm;
+  priv->cmd = GOODIX_CMD_MCU_SWITCH_TO_FDT_MODE;
+  priv->ack = TRUE;
+  priv->reply = TRUE;
+  priv->callback = goodix_receive_default;
+  priv->user_data = cb;
+
+  dev_deactivate(FP_IMAGE_DEVICE(dev));
+  g_clear_pointer(&last_dev_timeout, g_source_destroy);
+  CHECK(priv->drain_cmd == GOODIX_CMD_MCU_SWITCH_TO_FDT_MODE &&
+            priv->drain_ack && priv->drain_reply,
+        "dev_deactivate must arm ACK+reply drain for pre-ACK 0x36");
+
+  // Simulate 0x60 sleep starting before the cancelled 0x36 packets arrive.
+  drain_cb_calls = 0;
+  priv->cmd = GOODIX_CMD_MCU_SWITCH_TO_SLEEP_MODE;
+  priv->ack = TRUE;
+  priv->reply = FALSE;
+  priv->callback = record_drain_cb;
+  priv->user_data = NULL;
+
+  feed_ack_msg(dev, GOODIX_CMD_MCU_SWITCH_TO_FDT_MODE);
+  CHECK(!priv->drain_ack && priv->drain_reply && priv->ack &&
+            drain_cb_calls == 0,
+        "cancelled 0x36 ACK must drain without disturbing 0x60");
+  feed_protocol_msg(dev, GOODIX_CMD_MCU_SWITCH_TO_FDT_MODE, fdt_payload,
+                    sizeof(fdt_payload));
+  CHECK(priv->drain_cmd == 0 && !priv->drain_reply && priv->ack &&
+            drain_cb_calls == 0,
+        "cancelled 0x36 reply must drain without disturbing 0x60");
+  feed_ack_msg(dev, GOODIX_CMD_MCU_SWITCH_TO_SLEEP_MODE);
+  CHECK(drain_cb_calls == 1 && !priv->ack,
+        "0x60 ACK must still complete sleep cleanly");
+
+  // 3. Pre-ACK 0x34 cancelled by dev_deactivate() drains its late ACK silently.
+  ssm = fpi_ssm_new(dev, retry_ssm_state, SCAN_STAGE_NUM);
+  self->active_scan_ssm = ssm;
+  fpi_ssm_start(ssm, scan_complete);
+  fpi_ssm_jump_to_state(ssm, SCAN_STAGE_SWITCH_TO_FDT_UP_NO_REPLY);
+  cb = g_new0(GoodixCallbackInfo, 1);
+  cb->callback = G_CALLBACK(check_none_cmd);
+  cb->user_data = ssm;
+  priv->cmd = GOODIX_CMD_MCU_SWITCH_TO_FDT_UP;
+  priv->ack = TRUE;
+  priv->reply = FALSE;
+  priv->callback = goodix_receive_default;
+  priv->user_data = cb;
+
+  dev_deactivate(FP_IMAGE_DEVICE(dev));
+  g_clear_pointer(&last_dev_timeout, g_source_destroy);
+  feed_ack_msg(dev, GOODIX_CMD_MCU_SWITCH_TO_FDT_UP);
+  CHECK(priv->drain_cmd == 0 && !priv->drain_ack && !priv->drain_reply,
+        "cancelled 0x34 ACK must drain cleanly");
+
+  // 4. Cancelled 0x20 GET_IMAGE drains late TLS_DATA (0xb2) without feeding it
+  // into a subsequent 0x60 sleep command, and drains unsolicited 0xd0 silently.
+  priv->cmd = GOODIX_CMD_MCU_GET_IMAGE;
+  priv->ack = FALSE;
+  priv->reply = TRUE;
+  priv->callback = record_drain_cb;
+  priv->user_data = NULL;
+  drain_cb_calls = 0;
+  goodix_cancel_pending(dev, g_error_new_literal(G_IO_ERROR,
+                                                 G_IO_ERROR_CANCELLED, "cancel"));
+  CHECK(drain_cb_calls == 1 && priv->drain_cmd == GOODIX_CMD_MCU_GET_IMAGE &&
+            priv->drain_reply,
+        "goodix_cancel_pending must arm TLS image drain for 0x20");
+
+  priv->cmd = GOODIX_CMD_MCU_SWITCH_TO_SLEEP_MODE;
+  priv->ack = TRUE;
+  priv->reply = FALSE;
+  priv->callback = record_drain_cb;
+  guint8 tls_payload[16] = {0};
+  guint8 *pack = NULL;
+  guint32 pack_len = 0;
+  goodix_encode_pack(GOODIX_FLAGS_TLS_DATA, tls_payload, sizeof(tls_payload),
+                     FALSE, &pack, &pack_len);
+  goodix_receive_pack(dev, pack, pack_len);
+  CHECK(drain_cb_calls == 1 && priv->ack && priv->drain_cmd == 0 &&
+            !priv->drain_reply,
+        "cancelled 0x20 TLS_DATA must drain without completing 0x60");
+
+  // Replaying a duplicate TLS_DATA after the one-shot drain is consumed must
+  // warn and drop without completing 0x60; 0x60's genuine ACK completes it once.
+  g_test_expect_message("libfprint", G_LOG_LEVEL_WARNING,
+                        "*Unexpected TLS data msg (active cmd: 0x60)");
+  goodix_receive_pack(dev, pack, pack_len);
+  g_test_assert_expected_messages();
+  CHECK(drain_cb_calls == 1 && priv->ack,
+        "duplicate unexpected TLS_DATA must not complete 0x60");
+  feed_ack_msg(dev, GOODIX_CMD_MCU_SWITCH_TO_SLEEP_MODE);
+  CHECK(drain_cb_calls == 2 && !priv->ack,
+        "0x60 genuine ACK must still complete sleep exactly once");
+
+  // Normal active 0x20 GET_IMAGE reception must still deliver payload+9.
+  priv->cmd = GOODIX_CMD_MCU_GET_IMAGE;
+  priv->ack = FALSE;
+  priv->reply = TRUE;
+  priv->callback = record_drain_cb;
+  priv->user_data = NULL;
+  drain_cb_calls = 0;
+  drain_cb_last_len = 0;
+  goodix_receive_pack(dev, pack, pack_len);
+  g_free(pack);
+  CHECK(drain_cb_calls == 1 && drain_cb_last_len == sizeof(tls_payload) - 9 &&
+            !priv->reply,
+        "active 0x20 GET_IMAGE must still deliver TLS_DATA payload");
+
+  priv->cmd = GOODIX_CMD_MCU_GET_IMAGE;
+  priv->ack = FALSE;
+  priv->reply = TRUE;
+  priv->callback = NULL;
+  goodix_cancel_pending(dev, g_error_new_literal(G_IO_ERROR,
+                                                 G_IO_ERROR_CANCELLED, "cancel"));
+  feed_protocol_msg(dev, GOODIX_CMD_REQUEST_TLS_CONNECTION, fdt_payload, 2);
+  CHECK(priv->drain_cmd == 0 && !priv->drain_reply,
+        "cancelled 0x20 unsolicited 0xd0 must drain silently");
+
+  // 5. dev_deactivate() retry_timeout cancellation path remains intact and
+  // sleep_complete() error cleanup clears drain state and completes deactivate.
+  ssm = fpi_ssm_new(dev, retry_ssm_state, SCAN_STAGE_NUM);
+  self->active_scan_ssm = ssm;
+  fpi_ssm_start(ssm, scan_complete);
+  schedule_retry(dev, 500, retry_finger_poll, ssm);
+  CHECK(self->retry_timeout != NULL, "schedule_retry must arm retry_timeout");
+  dev_deactivate(FP_IMAGE_DEVICE(dev));
+  g_clear_pointer(&last_dev_timeout, g_source_destroy);
+  CHECK(self->retry_timeout == NULL && self->retry_ssm == NULL &&
+            self->active_scan_ssm == NULL,
+        "dev_deactivate must cancel parked retry timer and scan SSM");
+
+  deactivations = 0;
+  priv->drain_cmd = GOODIX_CMD_MCU_SWITCH_TO_FDT_MODE;
+  priv->drain_reply = TRUE;
+  FpiSsm *sleep_ssm = fpi_ssm_new(dev, retry_ssm_state, SLEEP_STAGE_NUM);
+  fpi_ssm_start(sleep_ssm, sleep_complete);
+  g_test_expect_message("libfprint", G_LOG_LEVEL_CRITICAL,
+                        "*failed to sleep: sleep timeout*");
+  fpi_ssm_mark_failed(sleep_ssm,
+                      g_error_new_literal(G_IO_ERROR, G_IO_ERROR_TIMED_OUT,
+                                          "sleep timeout"));
+  g_test_assert_expected_messages();
+  CHECK(priv->drain_cmd == 0 && !priv->drain_ack && !priv->drain_reply &&
+            deactivations == 1,
+        "sleep_complete error path must clear drain state and complete deactivate");
+}
+
 int main(void) {
   FpiDeviceGoodixTls55X4 *gdev =
       g_object_new(fpi_device_goodixtls55x4_get_type(), "fpi-driver-data",
@@ -371,6 +613,7 @@ int main(void) {
   test_calibration(gdev);
   test_close(gdev);
   test_sleep_led(gdev);
+  test_deactivate_cancel_drain(gdev);
   g_clear_object(&priv->transfer_cancel_tkn);
   g_object_unref(gdev);
 

@@ -61,7 +61,7 @@ and every one completes through libfprint's
 | `img_open` | `dev_init` (1282) | `goodix_dev_init()` resets base private state, allocates `transfer_cancel_tkn`, `g_usb_device_claim_interface(0)` (rolling back on failure); resets `led_state` to `UNKNOWN` (no open-time LED write so activation's state-0 NOP owns the command slot); `fpi_image_device_open_complete()`. |
 | `activate` | `dev_activate` (1323) | starts the **activate SSM** (`activate_run_state`, sec 2.3); on success `activate_complete` chains `goodix_tls()` (TLS handshake, sec 2.4) and only then `fpi_image_device_activate_complete()`. |
 | `change_state` | `dev_change_state` (1330) | handles `FPI_IMAGE_DEVICE_STATE_AWAIT_FINGER_ON` -> `scan_start()` (scan SSM, sec 3.3); all other states ignored (finger-off is driven from inside the scan SSM). |
-| `deactivate` | `dev_deactivate` | Cancel parked or active scan, wait 250 ms, request LED-off on cancellation, then sleep (0x60, 0x92/0x6c). Both normal and failed sleep tear down TLS and complete deactivation. |
+| `deactivate` | `dev_deactivate` | Cancel parked or active scan (arming one-shot cancel drain for in-flight command packets), wait 250 ms, request LED-off on cancellation, then sleep (0x60, 0x92/0x6c). Both normal and failed sleep clear drain state, tear down TLS, and complete deactivation. |
 | `img_close` | `dev_deinit` | Skip LED commands for a claim-only session or an LED already requested off. Otherwise wait for the 0xae ACK and reply, then the 0x60 ACK. LED failure skips sleep. Either failure still leads to `goodix_dev_deinit()` and close completion. |
 
 State machines are GLib `FpiSsm`s: `ACTIVATE_*` (8 states, `goodix55x4.c:189`),
@@ -161,8 +161,9 @@ OUT/IN frame (GoodixPack)            cmd packet inside flags=0xa0 frame (GoodixP
 **Read model (critical, a local protocol fix)**: at most **one** bulk-IN URB in flight
 (`read_pending`, `goodix.c:585-588`), issued *on demand* - right after a
 command write (`goodix_send_protocol` tail, :709-712) or for TLS reads
-(`goodix_read_tls`, :1485-1487) - and re-armed only while `ack || reply`
-remain set (`goodix_receive_data_cb`, :524-538). A perpetually-pending IN read
+(`goodix_read_tls`, :1485-1487) - and re-armed only while `ack || reply ||
+drain_ack || drain_reply` remain set (`goodix_receive_data_cb`, cleared on
+deactivation/close). A perpetually-pending IN read
 on 0x82 makes the 55a4 firmware answer `GET_IMAGE` with `0xd0`
 (`REQUEST_TLS_CONNECTION`) instead of a frame; the "obey 0xd0" recovery path
 re-handshakes and retries <= 2x (`goodix.c:369-398`).
@@ -522,7 +523,7 @@ consecutive fprintd commands.
 | libfprint core (`fp-*`, `fpi-*`, `fpi-usb-transfer`, `fpi-assembling`, NBIS/Bozorth3 plumbing) | libfprint upstream | base classes, GTask/GUsbDevice async, assembler | LGPL-2.1+ |
 | OpenCV (SIFT, BFMatcher) | opencv project (host package; `opencv4.pc` alias for Arch's `opencv5.pc`) | feature extract/match | Apache-2.0 |
 | OpenSSL TLS-PSK server | openssl | localhost TLS terminating the sensor's session | Apache-2.0 |
-| this patch's local fixes (`read_pending`/on-demand IN, 0xd0 reimage, LED 3-state cache, calibration guard, FDT threshold learning, percentile squash, SIGFM correctness fixes & bounds, quality gate, reassembly cap, input hardening, env/baked tunables, USB runtime-PM wake-reset, async-lifecycle robustness: TLS serve-thread join & socket deadlines, scan/activate/sleep error-path completion incl. TLS teardown on sleep failure, enroll-retry FDT-up continuation, cancelled-transfer handling, capture-data single-ownership transfer + cleanup, allocator unification, disconnect-teardown receive-state + `session_gen` guard) | includes adaptations from Hydrogell `6209d11` (see NOTICE), recorded in `patches/libfprint-55a4-local-fixes.patch` (13 files, +1936/-303 on top of `d1ca62a`) | - | LGPL-2.1+ (same as the code it patches) |
+| this patch's local fixes (`read_pending`/on-demand IN, 0xd0 reimage, LED 3-state cache, calibration guard, FDT threshold learning, percentile squash, SIGFM correctness fixes & bounds, quality gate, reassembly cap, input hardening, env/baked tunables, USB runtime-PM wake-reset, async-lifecycle robustness: TLS serve-thread join & socket deadlines, scan/activate/sleep error-path completion incl. TLS teardown on sleep failure, enroll-retry FDT-up continuation, one-shot cancellation packet draining, cancelled-transfer handling, capture-data single-ownership transfer + cleanup, allocator unification, disconnect-teardown receive-state + `session_gen` guard) | includes adaptations from Hydrogell `6209d11` (see NOTICE), recorded in `patches/libfprint-55a4-local-fixes.patch` (14 files, +2023/-303 on top of `d1ca62a`) | - | LGPL-2.1+ (same as the code it patches) |
 
 ---
 
@@ -681,6 +682,18 @@ goodix_receive_pack (FpDevice *dev, guint8 *data, guint32 length)
             fp_warn("TLS data msg too short: %u < 9, dropping", payload_len);
             break;
         }
+        if (priv->drain_reply && priv->drain_cmd == GOODIX_CMD_MCU_GET_IMAGE &&
+            !(priv->reply && priv->cmd == GOODIX_CMD_MCU_GET_IMAGE)) {
+            fp_dbg("Drained cancelled TLS image reply");
+            priv->drain_reply = FALSE;
+            if (!priv->drain_ack)
+              priv->drain_cmd = 0;
+            break;
+        }
+        if (!(priv->reply && priv->cmd == GOODIX_CMD_MCU_GET_IMAGE)) {
+            fp_warn("Unexpected TLS data msg (active cmd: 0x%02x)", priv->cmd);
+            break;
+        }
         priv->reimage_tries = 0;
         // GOODIX 55x4: Remove first 9 to get valid TLS content
         goodix_receive_done(dev, payload+9, payload_len-9, NULL);
@@ -743,8 +756,8 @@ goodix_receive_data_cb (FpiUsbTransfer *transfer, FpDevice *dev,
     }
   goodix_receive_pack (dev, transfer->buffer, transfer->actual_length);
   /* On-demand reads ...: only keep an IN transfer pending while a command
-     still expects data. ... */
-  if (priv->ack || priv->reply)
+     still expects data or a one-shot cancelled command is draining. */
+  if (priv->ack || priv->reply || priv->drain_ack || priv->drain_reply)
     goodix_receive_data (dev);
 }
 ```

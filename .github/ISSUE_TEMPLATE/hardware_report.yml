@@ -1,0 +1,34 @@
+name: Hardware compatibility report
+description: Share test results for a laptop model with a Goodix 27c6:55a4 reader
+labels: ["hardware"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Share whether the driver worked on your laptop (no raw captures, `.pcap`, or `otp.bin` files).
+  - type: input
+    id: laptop
+    attributes:
+      label: Laptop model
+      placeholder: e.g. Lenovo ThinkBook 14 G6 / ThinkPad E14 Gen 5
+    validations:
+      required: true
+  - type: textarea
+    id: system
+    attributes:
+      label: System details
+      placeholder: |
+        - Distro & kernel (`uname -r`):
+        - Package version or commit SHA:
+        - `lsusb -d 27c6:55a4`:
+        - Firmware string if known (`GF3208` / `GF3268`):
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Test results
+      description: Paste the summary table from `./scripts/test-hardware.py` (or note enrollment, verify, cancel, and suspend/resume outcomes).
+      render: text
+    validations:
+      required: true

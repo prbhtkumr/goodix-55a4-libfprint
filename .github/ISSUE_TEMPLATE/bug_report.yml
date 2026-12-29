@@ -1,0 +1,45 @@
+name: Bug report
+description: Report a build, install, enrollment, verification, or lifecycle problem
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Privacy reminder:** Never attach raw fingerprint images, `.pgm`/`.raw` captures, USB `.pcap` files, or `otp.bin` dumps.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the issue and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include distro, kernel (`uname -r`), install method (AUR / manual), package version or commit SHA, `fprintd` version, and `lsusb -d 27c6:55a4`.
+      placeholder: |
+        - Laptop model:
+        - Distro & kernel:
+        - Install method & version/commit:
+        - fprintd version:
+        - lsusb -d 27c6:55a4:
+    validations:
+      required: true
+  - type: dropdown
+    id: provisioned
+    attributes:
+      label: Has the sensor been provisioned once with the public whitebox PSK?
+      options:
+        - "Yes"
+        - "No / not sure"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Paste sanitized output from `journalctl -u fprintd -n 100 --no-pager` or the summary section of `./scripts/test-hardware.py`.
+      render: text
+    validations:
+      required: false

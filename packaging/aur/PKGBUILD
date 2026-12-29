@@ -1,7 +1,7 @@
 # Maintainer: Prabhat Kumar <hi@prbhtkumr.xyz>
 pkgname=libfprint-goodix55a4
 pkgver=1.94.6
-pkgrel=6
+pkgrel=7
 pkgdesc="Private libfprint build for the Goodix 27c6:55a4 fingerprint sensor (55a4-only)"
 arch=('x86_64')
 url="https://github.com/prbhtkumr/goodix-55a4-libfprint"
@@ -20,7 +20,7 @@ source=("git+https://github.com/TheWeirdDev/libfprint.git#commit=d1ca62a801aa565
         "LICENSE"
         "NOTICE")
 sha256sums=('SKIP'
-            '80eca3ebabae72539d778105f57f0379bc227d6233b0898b5efc9e894df50d11'
+            '358a3987dddd45afd411c089b0e807ebe9927266ac5b66bf98a9ef85c5d1a311'
             '03c796d951e80fc5b7b5d17f709441725a9cc381097e961f21c4000e1b0a2343'
             'a0a9d078dc8c894b60316fddb74379c5709c14d30ec8dd48c787f0511928a7a3'
             '456aa3d0dcd42f0014ddace6d554472de7a315214ca7f2ba1b3c15edf5843244'
