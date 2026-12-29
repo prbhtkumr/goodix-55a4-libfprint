@@ -4,10 +4,7 @@
 # no sudo, no installs, no NVM writes. System install afterwards is a separate,
 # consented step (see README.md).
 #
-# Arch build deps (gcc/ninja/cmake/openssl/nss/cairo/glib2/opencv/libgudev/
-# pixman are expected to be present already):
-#   sudo pacman -S --needed --noconfirm doctest glib2-devel gobject-introspection \
-#       libgusb libgusb-docs meson python-mako python-tqdm
+# See README.md for Arch, Fedora and Debian/Ubuntu build dependencies.
 set -euo pipefail
 
 FORCE_RESET="${GX55A4_FORCE_RESET:-0}"
@@ -19,8 +16,8 @@ for arg in "$@"; do
 done
 
 UPSTREAM=https://github.com/Hydrogell/goodix-27c6-55a4-fingerprint-linux
-# Pinned for reproducibility (2026-08-30). Bump deliberately.
-PIN="${PIN:-fe27b4812d60b4709d3dfb2b72f1e1f2704ede18}"
+# Includes the Ubuntu udev metadata fix (okedialf, Hydrogell PR #7).
+PIN="${PIN:-5e9081e3f7470ca70fc0f64c65459d9dbf3fde81}"
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
 
@@ -32,17 +29,17 @@ workroot="${GX55A4_WORKROOT:-$(cd "$here/.." && pwd)/gx55a4-work}"
 case "$workroot" in
     *:*) echo "ERROR: workroot must not contain ':': $workroot" >&2; exit 1 ;;
 esac
+mkdir -p "$workroot"
+workroot="$(cd "$workroot" && pwd)"
 repo="$workroot/goodix-27c6-55a4-fingerprint-linux"
 
-mkdir -p "$workroot"
 if [ ! -d "$repo/.git" ]; then
     git clone "$UPSTREAM" "$repo"
 fi
 git -C "$repo" fetch --quiet origin
-git -C "$repo" checkout --quiet "$PIN"
 
 # Verify essential host build dependencies
-for cmd in meson ninja pkg-config glib-mkenums; do
+for cmd in meson ninja pkg-config glib-mkenums python3; do
     command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: Missing build dependency: $cmd" >&2; exit 1; }
 done
 pkg-config --exists glib-2.0 libusb-1.0 || { echo "ERROR: Missing pkg-config deps: glib-2.0 or libusb-1.0" >&2; exit 1; }
@@ -52,13 +49,12 @@ pkg-config --exists glib-2.0 libusb-1.0 || { echo "ERROR: Missing pkg-config dep
 # alias the .pc locally (nothing installed system-wide). Remove once the base
 # fork or the patch names the opencv dep version-agnostically.
 compat_pc="$workroot/pkgconfig-compat"
-mkdir -p "$compat_pc"
-if [ -f /usr/lib/pkgconfig/opencv5.pc ]; then
-    sed 's/^Name: OpenCV$/Name: OpenCV (compat alias for opencv5)/' \
-        /usr/lib/pkgconfig/opencv5.pc > "$compat_pc/opencv4.pc"
+if ! pkg-config --exists opencv4 && pkg-config --exists opencv5; then
+    mkdir -p "$compat_pc"
+    cp "$(pkg-config --variable=pcfiledir opencv5)/opencv5.pc" "$compat_pc/opencv4.pc"
+    export PKG_CONFIG_PATH="$compat_pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
 fi
-export PKG_CONFIG_PATH="$compat_pc${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
-echo "== pkg-config resolves opencv4 as: $(pkg-config --modversion opencv4 2>&1) =="
+pkg-config --print-errors --modversion opencv4
 
 # Guard against data loss: Hydrogell's setup.sh runs `git checkout -- .` inside
 # work/twd-libfprint before reapplying the patch, which would silently discard
@@ -76,13 +72,24 @@ EOF
     fi
 fi
 
-# Substitute the local 55a4 driver patch in place of Hydrogell's older
-# patch so setup.sh applies and compiles it directly against pristine d1ca62a.
-patch_file="$here/patches/libfprint-55a4-local-fixes.patch"
-cp -f "$patch_file" "$repo/patches/55a4-driver.patch"
+# Older runs left the wrapper's tracked patch modified. Export the pinned
+# scripts in isolation so upgrades never overwrite edits in that checkout.
+harness="$(mktemp -d "$workroot/.harness.XXXXXXXX")"
+trap 'rm -rf -- "$harness"' EXIT
+git -C "$repo" archive "$PIN" setup.sh scripts patches | tar -x -C "$harness"
+# setup.sh pins only a fresh clone. A reused checkout must match too.
+base=$(sed -nE 's/^FORK_REV="([a-f0-9]{40})"$/\1/p' "$harness/setup.sh")
+if [[ -d "$twd_tree/.git" && $(git -C "$twd_tree" rev-parse HEAD) != "$base" ]]; then
+    echo "ERROR: expected libfprint at $base. Use a fresh GX55A4_WORKROOT." >&2
+    exit 1
+fi
+# Keep the printed paths and build products valid after removing the export.
+sed -i 's|^WORK="\$REPO/work"$|WORK="$GX55A4_BUILD_WORK"|' "$harness/setup.sh"
+grep -Fxq 'WORK="$GX55A4_BUILD_WORK"' "$harness/setup.sh"
+cp "$here/patches/libfprint-55a4-local-fixes.patch" "$harness/patches/55a4-driver.patch"
 
 echo "== building at $PIN (this also clones TheWeirdDev/libfprint 55b4-experimental) =="
-(cd "$repo" && ./setup.sh)
+(cd "$harness" && GX55A4_BUILD_WORK="$repo/work" ./setup.sh)
 
 cat <<EOF
 

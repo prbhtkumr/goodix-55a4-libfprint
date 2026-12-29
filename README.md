@@ -1,6 +1,6 @@
 # Goodix 27c6:55a4 Linux Driver Patch Set
 
-This patch brings stable Linux support for the Goodix **27c6:55a4**
+This community patch adds Linux support for the Goodix **27c6:55a4**
 fingerprint sensor as shipped in Lenovo ThinkBook, ThinkPad and IdeaPad
 laptops. The chip reports itself as `GF3208` or `GF3268` depending on whether
 its configuration survived the last reboot. It is a libfprint patch, so
@@ -9,26 +9,27 @@ have.
 
 The patch applies on top of a community driver stack: the
 [Hydrogell/goodix-27c6-55a4-fingerprint-linux](https://github.com/Hydrogell/goodix-27c6-55a4-fingerprint-linux)
-build harness at `fe27b4812d60b4709d3dfb2b72f1e1f2704ede18`, which in turn
+build harness at `5e9081e3f7470ca70fc0f64c65459d9dbf3fde81`, which in turn
 builds TheWeirdDev's libfprint fork (`55b4-experimental`) at `d1ca62a`, home
 of the Goodix TLS driver family and the SIGFM matcher. On top of that base,
 [`patches/libfprint-55a4-local-fixes.patch`](patches/libfprint-55a4-local-fixes.patch)
-carries the fixes in this repository (13 files, +1796/-294). This is a
+carries the fixes in this repository (13 files, +1936/-303). This is a
 community project extending upstream libfprint Goodix TLS support, informed by
 USB protocol analysis and hardware observation for Linux interoperability.
 
 ## Status
 
-Works as a daily driver: enrol and verify run end-to-end through fprintd/PAM,
-including the sensor's TLS handshake, which needs a one-time key provisioning
-step (see *Install & provision* below; that TLS layer is an interoperability
-requirement, not a security boundary, see *Known behaviour*).
+The previous Arch build (`1.94.6-5`) completed enrollment, verification,
+cancellation and recovery on one reader. One of three deliberately shifted
+presses missed. The enrollment retry path and system suspend/resume still
+need hardware coverage. Repeat the [guided check](#guided-hardware-check)
+on `1.94.6-6` before deployment. Its matcher, calibration and shutdown
+behavior changed. **Existing prints keep their format.** Keypoints already
+store floating-point coordinates, so this update requires no re-enrollment.
 
-The driver works with USB runtime autosuspend enabled, which is the system
-default for this device: the wake-reset fix below recovers the sensor after a
-suspend/resume cycle. The AUR package additionally keeps the sensor out of
-runtime autosuspend as a precaution, so packaged installs do not hit that
-wedge in the first place.
+The driver retries a failed wake-up write after a USB reset. The Arch package
+also ships a separate hwdb override to disable runtime autosuspend for this
+sensor. A runtime USB wake-up and a full system resume are separate tests.
 
 ## What the patch changes (vs. the pinned fork)
 
@@ -48,14 +49,16 @@ wedge in the first place.
 - **Learned FDT thresholds**: read per-zone finger-detect thresholds from the
   sensor's own `FDT_MODE` reply (threshold = measured base >> 1) instead of
   trusting hardcoded constants that never fire.
-- **Calibration stability guard**: the background/baseline frame is captured
-  once per activation and accepted only when two candidates agree, so a
-  finger-contaminated baseline can no longer corrupt every subsequent image.
-- **LED state cache**: three-valued and driven by command `0xae`, so a lost
-  acknowledgement cannot leave it stuck on the wrong state.
-- **SIGFM matcher fixes**: operator ordering corrected, angle-clamping to
-  avoid NaN near parallel vectors, and absolute-tolerance rotation
-  consistency.
+- **Calibration stability guard**: re-probe finger detection on each 55a4
+  background retry. Commit new thresholds when two frames agree. At the
+  retry limit use the last frame and retain any confirmed thresholds.
+- **LED and USB release**: keep the light steady between normal attempts.
+  Cancellation requests LED-off before sleep. A close with the lamp still
+  requested waits for LED-off and the sleep acknowledgement, with timeouts.
+  Simply listing prints sends no LED commands.
+- **SIGFM matching**: retain subpixel coordinates and ignore pairs closer
+  than three pixels in either image. Clamp trigonometric inputs, compare
+  rotations by absolute tolerance, and cap the work at 4,096 angles.
 - **Image-quality gate (opt-in)**: a ridge-contrast stddev check on the
   squashed frame that rejects flat (sweaty/dry) captures with a *center-finger*
   retry rather than feeding them to the matcher. Off by default until
@@ -75,8 +78,7 @@ wedge in the first place.
     10 MB into fprintd per enrolment.
 
   All of it is covered by [`tests/security/README.md`](tests/security/README.md).
-- **Async lifecycle robustness**: sessions finish cleanly now, leaving no
-  fprintd waiter behind.
+- **Async lifecycle handling**:
   - **Verify stops no longer SIGABRT**: each capture's matcher data has
     exactly one owner, so tearing down a print can no longer free the same
     buffer twice.
@@ -95,8 +97,7 @@ wedge in the first place.
   debug log (`G_MESSAGES_DEBUG=all`) instead of the journal, and a scan
   cancelled while waiting to retry cannot wake up during device sleep.
 - **Tunables**: environment knobs for enrollment stages, match threshold,
-  touch-diff and contrast gates (table below). The accuracy-validated values
-  ship as baked defaults, leaving the env vars as per-unit overrides.
+  touch-diff and contrast gates (table below). Defaults are based on earlier single-unit testing.
 
 ## Install
 
@@ -146,32 +147,82 @@ fprintd-verify
 
 Use this to hack on the driver or on a non-Arch system. It builds through the
 [Hydrogell/goodix-27c6-55a4-fingerprint-linux](https://github.com/Hydrogell/goodix-27c6-55a4-fingerprint-linux)
-wrapper, which is third-party code: read its `setup.sh` before running it.
+wrapper. Review the pinned [setup script](https://github.com/Hydrogell/goodix-27c6-55a4-fingerprint-linux/blob/5e9081e3f7470ca70fc0f64c65459d9dbf3fde81/setup.sh)
+before running it. It also installs Python reference tools in a virtual environment.
 At the pinned commit that repository ships an LGPL-2.1 `LICENSE` file; this
 repository links to it rather than vendoring it (see [`NOTICE`](NOTICE)).
 
+Install the build dependencies for your distribution. The commands include
+fprintd and the Python bindings for the guided check.
+
+**Debian / Ubuntu**
+
+```sh
+sudo apt install git meson ninja-build gcc g++ cmake pkg-config libglib2.0-dev \
+    libgusb-dev libusb-1.0-0-dev libnss3-dev libssl-dev libcairo2-dev libpixman-1-dev \
+    libgudev-1.0-dev libopencv-dev doctest-dev python3-venv python3-dev python3-gi fprintd
+```
+
+**Fedora**
+
+```sh
+sudo dnf install git meson ninja-build gcc gcc-c++ cmake pkgconf-pkg-config \
+    libgusb-devel libusb1-devel nss-devel openssl-devel cairo-devel glib2-devel \
+    opencv-devel libgudev-devel pixman-devel doctest-devel python3-devel python3-gobject fprintd
+```
+
+**Arch Linux**
+
+```sh
+sudo pacman -S --needed base-devel git meson ninja cmake glib2-devel libgusb \
+    libusb nss openssl cairo pixman libgudev opencv doctest python python-gobject fprintd
+```
+
+Build as a regular user. The wrapper runs a temporary export of the pinned
+scripts with our patch. It keeps the editable sources under a colon-free
+sibling directory. Set `GX55A4_WORKROOT` to change that location. Use Ninja
+for incremental builds. Rerunning setup with `--force` discards unstaged
+edits to tracked files in the libfprint source tree.
+
 ```sh
 ./scripts/setup-community.sh
+TREE="${GX55A4_WORKROOT:-../gx55a4-work}/goodix-27c6-55a4-fingerprint-linux/work/twd-libfprint"
+ninja -C "$TREE/build"
+"$TREE/build/libfprint/sigfm/sigfm-tests"
 ```
 
-The script clones the pinned wrapper into a colon-free sibling work directory
-(`../gx55a4-work`, override with `GX55A4_WORKROOT`), swaps this repo's patch
-in place of the wrapper's driver patch, then runs its `setup.sh` (which builds
-the libfprint fork from our patch and clones goodix-fp-dump). Arch note: the
-script aliases `opencv5.pc` as `opencv4.pc` locally because the fork's
-`sigfm/meson.build` names the `opencv4` dependency.
+The build uses a local `opencv4.pc` alias on OpenCV 5 systems. It disables
+Meson's udev rules and hwdb generation to avoid requiring `udev.pc` on
+Ubuntu 26.04 and later. The Arch package still installs its own hwdb override.
 
-Rebuild the library from the resulting tree after edits:
+**Optional manual install on systemd** — use only for a 55a4-only setup.
+Keep a password login available. Close fingerprint prompts first. Check
+that the following private directory and drop-in are available for this
+driver. These commands replace files at those paths and restart fprintd.
 
 ```sh
-ninja -C ../gx55a4-work/goodix-27c6-55a4-fingerprint-linux/work/twd-libfprint/build
+dest=/opt/libfprint-goodix/lib64
+sudo install -Dm755 "$TREE/build/libfprint/libfprint-2.so.2.0.0" "$dest/libfprint-2.so.2"
+sudo install -d /etc/systemd/system/fprintd.service.d
+printf '[Service]\nEnvironment=LD_LIBRARY_PATH=%s\n' "$dest" |
+    sudo tee /etc/systemd/system/fprintd.service.d/10-goodix55a4.conf
+if command -v restorecon >/dev/null; then sudo restorecon -R /opt/libfprint-goodix; fi
+sudo systemctl daemon-reload
+sudo systemctl restart fprintd.service
+fprintd-list "$USER"
 ```
 
-Install the built `libfprint-2.so` where your fprintd loads it and point
-fprintd at it (e.g. an `Environment=LD_LIBRARY_PATH=...` drop-in under
-`/etc/systemd/system/fprintd.service.d/`), then provision as above.
-[`scripts/uninstall-manual-install.sh`](scripts/uninstall-manual-install.sh)
-removes a manual install before switching to the package.
+Follow the [one-time provisioning notes](#one-time-sensor-provisioning-requires-root-either-install-method)
+before enrollment. On Fedora, keep SELinux enforcing. An isolated denial
+reading `nr_hugepages` can come from OpenCV's allocator falling back to normal
+pages. This install leaves policy and audit logging unchanged. Inspect other
+denials with `sudo ausearch -m AVC -ts recent` if the service fails.
+
+To roll back, review [the removal script](scripts/uninstall-manual-install.sh)
+and run `sudo bash scripts/uninstall-manual-install.sh`. It removes the
+private directory, drop-in and two optional manual udev rules. It preserves
+enrollments and PAM settings. The next service start uses the distro library
+unless another override is installed.
 
 ## Guided hardware check
 
@@ -209,7 +260,8 @@ They build against a clang sanitizer build of the tree:
 TREE=../gx55a4-work/goodix-27c6-55a4-fingerprint-linux/work/twd-libfprint
 PKG_CONFIG_PATH=../gx55a4-work/pkgconfig-compat${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH} \
 CC=clang CXX=clang++ meson setup "$TREE/build-asan" "$TREE" \
-    -Db_sanitize=address,undefined -Db_lundef=false -Ddoc=false -Dintrospection=false
+    -Db_sanitize=address,undefined -Db_lundef=false -Ddoc=false -Dintrospection=false \
+    -Ddrivers=goodixtls55x4 -Dinstalled-tests=false -Dudev_rules=disabled -Dudev_hwdb=disabled
 ninja -C "$TREE/build-asan"
 tests/security/run.sh verify
 ```
@@ -222,16 +274,9 @@ build problem, not a test failure.
 
 ## Enrollment guidance (this sensor is small)
 
-The 55a4 sensing area is small relative to a fingertip, so a template only
-covers a narrow patch per stage: what fails to match is usually *finger
-displacement*, not a too-strict threshold. Because SIGFM scoring scales
-rapidly with matching minutiae, the match threshold acts almost like a step
-function: genuine presses that land on a stored patch score in the
-hundreds-to-hundreds-of-thousands, everything else scores 0-26.
-
-Real-world test results from a single GF3208 unit. The samples are small
-(6 to 11 presses per cell), so treat them as indicative rather than as
-measured error rates:
+The 55a4 captures a small part of the fingertip. Each stage adds coverage.
+These historical results from one GF3208 predate the subpixel matcher.
+The samples are too small to estimate error rates.
 
 | configuration | False Accepts | True Matches |
 |---|---|---|
@@ -239,10 +284,9 @@ measured error rates:
 | 16 stages, threshold 24 | 0/11 | 1/6 |
 | **24 stages, threshold 24 (current defaults)** | **0/6** | **6/6** |
 
-The fix for poor acceptance is **enrolment coverage**, not threshold
-lowering: enrol across the 24 stages by shifting your finger angle and
-position on each tap (up/down/left/right/centre, firm press, full lift
-between stages).
+For better coverage, vary finger angle and position across the 24 stages
+(up/down/left/right/center). Lift fully between touches. Keep the default
+threshold while checking placement.
 
 ## Tunables
 
@@ -299,20 +343,24 @@ changes nothing about your PAM setup.
 
 **Why does `fprintd-verify` say `Device was already claimed`?**
 
-This is an fprintd bug, not a driver failure. If a client disappears while an
-action is running (an interrupted `fprintd-verify`, a lock-screen listener that
-goes away, a suspend), fprintd 1.94.5 can wait forever for the action to finish
-and keep the device claimed. The driver cannot release that claim. Restart
-fprintd:
+Close other fingerprint prompts first. A persistent claim was observed
+with fprintd 1.94.5 even though listing prints still worked. The cause is
+unconfirmed. If the reader remains busy, restarting fprintd interrupts
+active fingerprint operations and can release the claim.
 
 ```sh
 sudo systemctl restart fprintd.service
 ```
 
-The stock unit can take 90 seconds to stop because the same nested loop ignores
-SIGTERM; the AUR package's drop-in sets `TimeoutStopSec=5s`. `Restart=on-failure`
-does not help this case: fprintd is alive and answering D-Bus, so systemd sees a
-healthy service. The real fix is a patched fprintd with a bounded wait.
+The Arch package sets `TimeoutStopSec=5s` to bound the wait for shutdown.
+
+## Continuous integration
+
+[CI](.github/workflows/ci.yml) checks tracked files for captures, compares
+the packaged patch and notices, verifies checksums and regenerates Arch
+metadata. It checks shell scripts, compiles Python, runs the simulated
+reader tests and builds the pinned fork with SIGFM tests on Arch, Ubuntu
+and Fedora. Ubuntu also runs the sanitizer suite. These jobs need no reader.
 
 ## Repository layout
 
