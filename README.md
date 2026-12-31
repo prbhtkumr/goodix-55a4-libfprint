@@ -34,13 +34,20 @@ on one reader (in dry-finger conditions, some single presses missed; offline
 benchmarks across 2,309 real-image pairs confirmed no matcher regression vs.
 `1.94.6-5`). `1.94.6-7` adds one-shot cancellation draining in the transport
 layer so late `0x36`/`0x34`/`0x20` packets arriving during deactivation are
-silently dropped instead of logging warnings or colliding with sleep. Repeat
-the [guided check](#guided-hardware-check) on `1.94.6-7` before deployment.
-The enrollment retry path and system suspend/resume still need hardware
-coverage. **Existing prints keep their format.** Keypoints already store
-floating-point coordinates, so this update requires no re-enrollment.
+silently dropped instead of logging warnings or colliding with sleep.
 
-The driver retries a failed wake-up write after a USB reset. The Arch package
+`1.94.6-8` fixes a re-entry deadlock in synchronous USB OUT by sending
+writes asynchronously. In a live test, clients vanished abruptly at delays
+from 0–800 ms. Recovery took at most 293 ms, with no persistent stale claims.
+Physical-finger testing, including enrollment retries, and system
+suspend/resume still need qualification on this build. Repeat the
+[guided check](#guided-hardware-check) before deployment.
+
+**Existing prints keep their format.** Keypoints already store floating-point
+coordinates, so this update requires no re-enrollment.
+
+The driver retries a failed wake-up write once after a USB reset, unless
+the operation was cancelled or the reader disconnected. The Arch package
 also ships a separate hwdb override to disable runtime autosuspend for this
 sensor. A runtime USB wake-up and a full system resume are separate tests.
 
@@ -172,12 +179,14 @@ fprintd-verify
 ### Desktop & PAM setup
 
 Installing this driver does **not** edit `/etc/pam.d/`. On KDE Plasma and
-GNOME, enroll your fingers in System Settings (or `fprintd-enroll`) and the
-desktop lock screen uses its own dedicated fingerprint PAM stack alongside
-password unlock—no manual PAM edits are needed. Avoid blindly adding
-`auth sufficient pam_fprintd.so` to shared `system-auth` files without reading
-the [PAM FAQ entry](#faq) first, or password prompts will stall waiting for a
-fingerprint timeout.
+GNOME, enroll your fingers in System Settings or with `fprintd-enroll` for
+fingerprint unlock alongside password entry.
+
+On Arch Linux, Plasma uses `kde-fingerprint` for screen unlock. SDDM login
+uses a separate PAM service, `sddm`, which includes `system-login` and then
+`system-auth`. Enrollment alone does not enable fingerprint authentication
+for SDDM, `sudo`, or Polkit. Read the [PAM FAQ](#faq) before adding
+`pam_fprintd.so` to a shared stack, as it can delay password prompts.
 
 ### Alternative: manual build (developers)
 
@@ -369,20 +378,36 @@ page states that simultaneous methods require *separate* PAM stacks.
 Desktop environments already do exactly that for lock-screen
 fingerprints: KDE's kscreenlocker, for instance, ships its own dedicated
 `kde-fingerprint` PAM service that runs *beside* the password service, so
-either method alone unlocks. The line inside the password stack is
-therefore both redundant and serialising. Check with
-`grep -Rh fprint /etc/pam.d/`; removing it restores touch-*or*-type at
-the lock screen and immediate password prompts everywhere else. The
-fingerprint PAM module is inert unless a PAM service references it, so a
-system without such a line is never affected: installing this driver
-changes nothing about your PAM setup.
+either method alone unlocks.
+
+Inspect the active Arch authentication rules and their includes. A local
+service file takes precedence over the vendor file of the same name.
+Listing services explicitly avoids matching backup files.
+
+```sh
+for service in kde kde-fingerprint sddm sudo polkit-1 \
+               system-local-login system-login system-auth; do
+    file=/etc/pam.d/$service
+    [ -e "$file" ] || file=/usr/lib/pam.d/$service
+    [ -f "$file" ] && grep -HnE '^[[:space:]]*(-?auth[[:space:]]|@include[[:space:]])' "$file"
+done
+```
+
+Follow any additional includes on your system. If a local change added
+`pam_fprintd.so` to the shared password stack, reverting that change can
+restore immediate password prompts while preserving Plasma fingerprint
+unlock. Keep a working administrator session open when changing PAM.
 
 **Why does `fprintd-verify` say `Device was already claimed`?**
 
-Close other fingerprint prompts first. A persistent claim was observed
-with fprintd 1.94.5 even though listing prints still worked. The cause is
-unconfirmed. If the reader remains busy, restarting fprintd interrupts
-active fingerprint operations and can release the claim.
+Close other fingerprint prompts first. Another client can hold the reader
+even when listing prints still works. Earlier builds could also deadlock
+if a client disappeared during a synchronous USB OUT transfer. The
+asynchronous writes in `1.94.6-8` fix that re-entry deadlock. See
+[Status](#status) for the live recovery results and remaining hardware checks.
+
+If the reader stays busy, restarting fprintd can release the claim.
+This interrupts active fingerprint operations.
 
 ```sh
 sudo systemctl restart fprintd.service

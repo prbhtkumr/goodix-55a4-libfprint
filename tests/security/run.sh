@@ -149,6 +149,9 @@ do_build() {
   $CC $SAN $GTLS_CFLAGS "$SRC/test_tls_and_lifecycle.c" \
       "$OUT/obj/goodix_proto.o" "$OUT/obj/sigfm.o" \
       $FP_LIB $GLIB_LIBS $OCV_LIBS -lstdc++ -o "$OUT/bin/test_tls_and_lifecycle"
+  $CC $SAN $GF_CFLAGS "$SRC/test_async_out.c" \
+      "$OUT/obj/goodixtls.o" "$OUT/obj/goodix_proto.o" "$OUT/obj/sigfm.o" \
+      $FP_LIB $GLIB_LIBS $OCV_LIBS -lstdc++ -o "$OUT/bin/test_async_out"
   echo "== build OK =="
 }
 
@@ -229,6 +232,10 @@ do_verify() {
   make_corpus
   local fail=0
 
+  echo "== F8 asynchronous USB OUT =="
+  ASAN_OPTIONS=detect_leaks=1 timeout 15s "$OUT/bin/test_async_out" >"$OUT/logs/f8.verify" 2>&1 \
+    && echo "  PASS" || { echo "  FAIL (see $OUT/logs/f8.verify)"; fail=1; }
+
   echo "== F4 err_from_ssl =="
   "$OUT/bin/test_err_from_ssl" >"$OUT/logs/f4.verify" 2>&1 \
     && echo "  PASS" || { echo "  FAIL (see $OUT/logs/f4.verify)"; fail=1; }
@@ -238,7 +245,7 @@ do_verify() {
     && echo "  PASS" || { echo "  FAIL (see $OUT/logs/f5.verify)"; fail=1; }
 
   echo "== F6 disconnect-teardown receive state =="
-  "$OUT/bin/test_receive_teardown" >"$OUT/logs/f6.verify" 2>&1 \
+  timeout 15s "$OUT/bin/test_receive_teardown" >"$OUT/logs/f6.verify" 2>&1 \
     && echo "  PASS" || { echo "  FAIL (see $OUT/logs/f6.verify)"; fail=1; }
 
   echo "== F7 TLS deadlines, protocol length==0, truncated print =="

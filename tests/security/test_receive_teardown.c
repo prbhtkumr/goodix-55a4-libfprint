@@ -72,7 +72,9 @@ static void record_deactivate_complete(FpImageDevice *dev, GError *error) {
 #define fpi_device_action_is_cancelled(dev) cancelled
 #define fpi_device_add_timeout record_dev_timeout
 #define goodix_send_mcu_switch_to_sleep_mode record_sleep
-#define goodix_dev_deinit(dev, error) ((void) ++releases)
+#define goodix_session_deinit(dev, error) ((void) 0)
+#define fpi_device_get_usb_device(dev) NULL
+#define g_usb_device_release_interface(usb, iface, flags, error) (++releases, TRUE)
 #define fpi_image_device_close_complete(dev, error) ((void) ++completions)
 #define fpi_image_device_deactivate_complete record_deactivate_complete
 #include "drivers/goodixtls/goodix55x4.c"
@@ -83,7 +85,9 @@ static void record_deactivate_complete(FpImageDevice *dev, GError *error) {
 #undef fpi_device_action_is_cancelled
 #undef fpi_device_add_timeout
 #undef goodix_send_mcu_switch_to_sleep_mode
-#undef goodix_dev_deinit
+#undef goodix_session_deinit
+#undef fpi_device_get_usb_device
+#undef g_usb_device_release_interface
 #undef fpi_image_device_close_complete
 #undef fpi_image_device_deactivate_complete
 
@@ -184,6 +188,8 @@ static void test_sleep_led(FpiDeviceGoodixTls55X4 *self) {
 static void test_close(FpiDeviceGoodixTls55X4 *self) {
   FpDevice *dev = FP_DEVICE(self);
   dev_deinit(FP_IMAGE_DEVICE(dev));
+  while (!completions)
+    g_main_context_iteration(NULL, TRUE);
   CHECK(!led_done && releases == 1 && completions == 1,
         "claim-only close must not start an LED command");
 
@@ -208,6 +214,8 @@ static void test_close(FpiDeviceGoodixTls55X4 *self) {
     } else {
       CHECK(!sleep_done, "failed LED must skip sleep");
     }
+    while (!completions)
+      g_main_context_iteration(NULL, TRUE);
     CHECK(releases == 1 && completions == 1, "close must release and complete once");
   }
 }
@@ -488,12 +496,10 @@ int main(void) {
   priv->read_pending = TRUE;
   priv->ack = TRUE;
 
-  // Close. On a fixture there is no USB device behind the FpDevice, so
-  // g_usb_device_release_interface () fails with a non-fatal GLib critical
-  // and no GError - expected and harmless here.
+  // The 55x4 tears down the session before the separately tested USB release.
   GError *error = NULL;
-  goodix_dev_deinit(dev, &error);
-  g_clear_error(&error);
+  goodix_session_deinit(dev, &error);
+  g_assert_no_error(error);
 
   // Contract: no receive state may survive close, and the old cancellable
   // reference must be dropped.

@@ -1,7 +1,7 @@
 pkgbase = libfprint-goodix55a4
 	pkgdesc = Private libfprint build for the Goodix 27c6:55a4 fingerprint sensor (55a4-only)
 	pkgver = 1.94.6
-	pkgrel = 7
+	pkgrel = 8
 	url = https://github.com/prbhtkumr/goodix-55a4-libfprint
 	install = libfprint-goodix55a4.install
 	arch = x86_64
@@ -31,10 +31,10 @@ pkgbase = libfprint-goodix55a4
 	source = LICENSE
 	source = NOTICE
 	sha256sums = SKIP
-	sha256sums = 358a3987dddd45afd411c089b0e807ebe9927266ac5b66bf98a9ef85c5d1a311
-	sha256sums = 03c796d951e80fc5b7b5d17f709441725a9cc381097e961f21c4000e1b0a2343
+	sha256sums = 8945ace85e23d84f66b0d90d888554a56735d00e6bbd8c823d0205272eb107ab
+	sha256sums = 72158d21b792e93c3a82010ae8b8e8bf807c5e5f114573eff4340ed8a2b71060
 	sha256sums = a0a9d078dc8c894b60316fddb74379c5709c14d30ec8dd48c787f0511928a7a3
-	sha256sums = 456aa3d0dcd42f0014ddace6d554472de7a315214ca7f2ba1b3c15edf5843244
+	sha256sums = 78cdc301201f5b8e05e663cc3660a4a209a680b095486ecb0cc0e0be94a8cc8b
 	sha256sums = 5df07007198989c622f5d41de8d703e7bef3d0e79d62e24332ee739a452af62a
 	sha256sums = 5599755a9b3add79d60e7a712abd43670acf13d834cd96fce25269e3a940543b
 

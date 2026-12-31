@@ -49,11 +49,13 @@ only on the intended device:
 
 The package does not run provisioning automatically and does not write keys.
 
-## Known issue: `Device was already claimed`
+## Troubleshooting: `Device was already claimed`
 
-This is an fprintd bug, not a driver failure. If a client disappears while an
-action is running, fprintd 1.94.5 can wait forever for the action to finish and
-keep the device claimed. The driver cannot release that claim; restart fprintd:
+Close other fingerprint prompts first. Version `1.94.6-8` uses asynchronous
+USB OUT transfers to fix the re-entry deadlock that could occur when a client
+disappeared during a synchronous write. Another client can still hold the
+reader. If the claim persists, restarting fprintd interrupts active scans
+and can release it.
 
 ```sh
 sudo systemctl restart fprintd.service
