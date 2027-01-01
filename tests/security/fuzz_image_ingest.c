@@ -18,7 +18,7 @@
 //   3. a full-size payload must NOT trip the guard
 //
 // Note: fpi_ssm_mark_failed() completes and frees the SSM, and the poll
-// path hands it to a pending timeout. The SSM must therefore never be
+// path parks it on a timer. The original SSM pointer must never be
 // dereferenced after scan_on_read_img() returns; the guard is observed
 // through its log line instead.
 
@@ -45,13 +45,20 @@ static void on_log(const gchar *domain, GLogLevelFlags level, const gchar *msg,
     guard_hits++;
 }
 
-// The touch-accept path advances the real state machine, which would drive
-// USB commands on a device with no bus. Stop it here; device-facing
-// behaviour of those states is covered by the field soak, not this harness.
+typedef struct {
+  const uint8_t *data;
+  guint16 size;
+} HarnessInput;
+
+// Only the initial state ingests the input. End any subsequent transition
+// here so the real scan states never issue USB commands.
 static void harness_state(FpiSsm *ssm, FpDevice *dev) {
-  if (fpi_ssm_get_error(ssm))
+  if (fpi_ssm_get_cur_state(ssm) == 0) {
+    const HarnessInput *input = fpi_ssm_get_data(ssm);
+    scan_on_read_img(dev, (guint8 *)input->data, input->size, ssm, NULL);
     return;
-  fpi_ssm_mark_failed(ssm, fpi_device_retry_new(FP_DEVICE_RETRY_GENERAL));
+  }
+  fpi_ssm_mark_completed(ssm);
 }
 
 int LLVMFuzzerInitialize(int *argc, char ***argv) {
@@ -84,20 +91,24 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
 
   if (size == GOODIX55X4_RAW_FRAME_SIZE) {
     // Make |frame - baseline| exactly 0 for this input so the touch gate
-    // misses deterministically (diff 0 < 300). Fuzzed frames still differ
-    // from the baseline and exercise the touch-accept path, which
-    // harness_state stops before any USB activity.
+    // misses deterministically.
     Goodix55X4Pix tmp[GOODIX55X4_FRAME_SIZE];
     decode_frame(tmp, data);
     memcpy(self->empty_img, tmp, sizeof(tmp));
     self->empty_img_valid = TRUE;
   }
 
-  ssm = fpi_ssm_new(FP_DEVICE(gdev), harness_state, SCAN_STAGE_NUM);
+  HarnessInput input = {data, (guint16)size};
+  ssm = fpi_ssm_new(FP_DEVICE(self), harness_state, SCAN_STAGE_NUM);
+  fpi_ssm_set_data(ssm, &input, NULL);
+  fpi_ssm_start(ssm, NULL);
 
-  scan_on_read_img(FP_DEVICE(gdev), (guint8 *)data, (guint16)size, ssm, NULL);
-  /* Do NOT touch `ssm` here: it may already be freed (guard rejection and
-   * poll-limit rejection complete it; the touch path frees it too). */
+  // A miss parks the live SSM on a timer. Run that retry synchronously
+  // so neither the timer nor this input survives into the next iteration.
+  if (self->retry_timeout) {
+    g_clear_pointer(&self->retry_timeout, g_source_destroy);
+    retry_finger_poll(FP_DEVICE(self), self->retry_ssm);
+  }
 
   if (self->frames != NULL) {
     if (size != GOODIX55X4_RAW_FRAME_SIZE) {

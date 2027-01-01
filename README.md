@@ -406,6 +406,10 @@ if a client disappeared during a synchronous USB OUT transfer. The
 asynchronous writes in `1.94.6-8` fix that re-entry deadlock. See
 [Status](#status) for the live recovery results and remaining hardware checks.
 
+If activation is cancelled just as TLS completes, the Goodix MCU can
+re-enumerate on USB. In live tests, `27c6:55a4` reconnected 322–451 ms
+later and `1.94.6-8` recovered in about a second. `fprintd` stayed responsive.
+
 If the reader stays busy, restarting fprintd can release the claim.
 This interrupts active fingerprint operations.
 

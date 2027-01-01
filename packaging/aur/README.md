@@ -61,6 +61,10 @@ and can release it.
 sudo systemctl restart fprintd.service
 ```
 
+If activation is cancelled just as TLS completes, the Goodix MCU can
+re-enumerate on USB. In live tests, `27c6:55a4` reconnected 322–451 ms
+later and `1.94.6-8` recovered in about a second. `fprintd` stayed responsive.
+
 The drop-in sets `TimeoutStopSec=5s`, so the restart should not wait the stock
 90 seconds. It does not set `Restart=on-failure`: fprintd is D-Bus activated, so
 a private library broken by an OpenCV/ABI update must not restart-loop; the next
