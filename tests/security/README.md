@@ -46,7 +46,7 @@ to `../gx55a4-work` next to the repository), `GX55A4_PKGCONFIG_COMPAT`
 default `${TMPDIR:-/tmp}/goodix-secbuild`).
 
 Fuzz runs use `ASAN_OPTIONS=detect_leaks=0` (libFuzzer's persistent
-fixture allocates on purpose); the deterministic targets (F4-F7) and
+fixture allocates on purpose); the deterministic targets (F4-F8) and
 the doctest suite run with leak detection on.
 
 ## Fixed defects (regression-covered here)

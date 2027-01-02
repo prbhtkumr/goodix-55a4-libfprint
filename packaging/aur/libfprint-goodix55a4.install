@@ -47,9 +47,11 @@ If the sensor has not been provisioned before, the one-time PSK provisioning is
 still required. Read /usr/share/doc/libfprint-goodix55a4/README.md first; NVM
 writes are permanent.
 
-If fprintd-verify fails with "Device was already claimed", run:
+If fprintd-verify fails with "Device was already claimed", close other
+fingerprint prompts first; if it persists, run:
   sudo systemctl restart fprintd.service
-This is a known fprintd issue, not a driver failure.
+Version 1.94.6-8 fixes the synchronous USB OUT re-entry deadlock, though
+another active client can still hold the reader.
 EOF
 
   warn_old_manual_dropin

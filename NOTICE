@@ -13,8 +13,9 @@ patch itself; the patch applies on top of the pinned sources listed below.
    Copyright (C) 2021 Matthieu CHARETTE <matthieu.charette@gmail.com>
    Copyright (C) 2021 Alireza S.N. <alireza6677@gmail.com>
    License: LGPL-2.1-or-later
-   Obtained via: TheWeirdDev/libfprint (branch 55b4-experimental) @ d1ca62a,
-                 itself libfprint upstream.
+   Obtained via: TheWeirdDev/libfprint (branch 55b4-experimental, archived)
+                 @ d1ca62a801aa565e67d1a2a47aaa7a33232b7990, itself libfprint
+                 upstream.
 
 2. SIGFM matcher
    Files: libfprint/sigfm/{sigfm.cpp,sigfm.hpp,binary.hpp,img-info.hpp}
@@ -28,13 +29,16 @@ patch itself; the patch applies on top of the pinned sources listed below.
 
 4. goodix-fp-dump (github.com/goodix-fp-linux-dev/goodix-fp-dump)
    Used for: the 256-byte sensor configuration blob embedded in
-   goodix55x4.c (DEVICE_CONFIG), the public "whitebox" PSK provisioning
-   value and slot (0xbb010003), and read-only research/probe scripts.
+   goodix55x4.h (goodix_55x4_config, from driver_55x4.py DEVICE_CONFIG),
+   the public "whitebox" PSK value and write_psk(device) helper for slot
+   0xbb010003, and VALID_FIRMWARE. (Its run_55a4.py is not used here; that
+   script can erase and flash firmware.)
    License: MIT
 
 5. Finger-presence polling mechanism (host-side diff polling with retry)
-   Origin: sidevesh, contributed to TheWeirdDev/libfprint as PR #4;
-   adapted and extended (threshold env override, baseline-stability logic).
+   Origin: sidevesh, contributed to TheWeirdDev/libfprint as PR #4 (open,
+   unmerged upstream); adapted and extended (threshold env override,
+   baseline-stability logic).
    License: LGPL-2.1-or-later (as the codebase it lands in)
 
 6. squash_frame_linear (12-bit to 8-bit frame squashing)
@@ -43,9 +47,10 @@ patch itself; the patch applies on top of the pinned sources listed below.
    License: LGPL-2.1-or-later
 
 7. Hydrogell/goodix-27c6-55a4-fingerprint-linux (github.com/Hydrogell)
-   Build harness and community protocol documentation at
+   Build harness, community protocol documentation, standalone key-only
+   scripts/provision_psk.py, and scripts/research/ helpers at
    5e9081e3f7470ca70fc0f64c65459d9dbf3fde81. Includes the Meson udev
-   metadata fix from okedialf (PR #7, 7f06625).
+   metadata fix from okedialf (PR #7, 7f06625, merged as 9040065).
    Adapted from Hydrogell 6209d11fe78e7fa6a562ed874d7dbf05bc7fc186:
    SIGFM subpixel geometry, minimum pair distance and matching tests,
    FDT re-probing and threshold retention, cancellation LED handling

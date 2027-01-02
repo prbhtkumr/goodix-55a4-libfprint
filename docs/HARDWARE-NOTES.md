@@ -81,9 +81,15 @@ State machines are GLib `FpiSsm`s: `ACTIVATE_*` (8 states, `goodix55x4.c:189`),
   GUsbDevice - internally `g_usb_device_bulk_transfer_async` with a
   GAsyncReadyCallback (`fpi-usb-transfer.c:423,313`). Completion callback:
   `goodix_receive_data_cb` (`goodix.c:498`).
-- **Bulk OUT is synchronous**: `goodix_send_data` uses
-  `fpi_usb_transfer_submit_sync(..., GOODIX_TIMEOUT=1000 ms, ...)`
-  (`goodix_send_data`, timeout def `goodix.h:25`).
+- **Bulk OUT is asynchronous (`1.94.6-8`)**: `goodix_send_pack()` /
+  `goodix_write_next()` submits 64-byte zero-padded chunks with
+  `fpi_usb_transfer_submit(..., GOODIX_TIMEOUT=1000 ms, write->cancel,
+  goodix_write_cb, write)`. During `FPI_IMAGE_DEVICE_STATE_ACTIVATING` the
+  transfer uses `fpi_device_get_cancellable(dev)` directly so a vanished client
+  interrupts even the state-0 NOP; scan cancellation uses
+  `goodix_cancel_pending()`, while sleep and close use fresh `GCancellable`
+  tokens. Any early bulk-IN arrival is held in `priv->early_in` until OUT
+  completes.
 - **GTask** is used by libfprint core for the CPU-side pipeline, receiving the
   device cancellable: `fp_image_extract_sigfm_info(image, cancellable, ...)`
   -> `g_task_new()` + `g_task_run_in_thread(fp_image_sigfm_extract_thread_func)`
@@ -149,7 +155,8 @@ OUT/IN frame (GoodixPack)            cmd packet inside flags=0xa0 frame (GoodixP
   (`WeirdMCUPack`, 9 B; `goodix.c:456-461`).
 - **There are no sequence counters.** Ordering is enforced host-side only:
   `goodix_send_protocol` refuses to start a second command while
-  `ack || reply || timeout` is set (`goodix.c:677-684`), replies must carry
+  `write || ack || reply || timeout` is set (returning `G_IO_ERROR_BUSY` to the
+  callback), replies must carry
   the same `cmd` as `priv->cmd` or they are dropped with
   `"Invalid protocol command: 0x%02x"` (inside `goodix_receive_protocol`), and
   ACKs are matched against `priv->cmd` too (inside `goodix_receive_ack`).
@@ -179,7 +186,7 @@ count.
 
 | # | state | wire command (opcode) | payload | expected completion |
 |---|---|---|---|---|
-| 1 | `ACTIVATE_READ_AND_NOP` | `goodix_start_read_loop` + `NOP 0x00` | 4x0x00, checksum=`0x88` (null), reply=FALSE, completed locally to flush stale command buffer | `activate_read_and_nop_done` (see the wake-recovery note below; other states use `check_none`) |
+| 1 | `ACTIVATE_READ_AND_NOP` | `goodix_start_read_loop` + `NOP 0x00` | 4x0x00, checksum=`0x88` (null), reply=FALSE, completes via `goodix_write_success` after async OUT succeeds to flush stale command buffer | `activate_read_and_nop_done` (see the wake-recovery note below; other states use `check_none`) |
 | 2 | `ACTIVATE_ENABLE_CHIP` | `ENABLE_CHIP 0x96` | `{enable=1}`, reply=FALSE (ACK only) | `check_none` |
 | 3 | `ACTIVATE_NOP` | `NOP 0x00` | as above | `check_none` |
 | 4 | `ACTIVATE_CHECK_FW_VER` | `FIRMWARE_VERSION 0xa8` | 1 B, reply=TRUE | reply = NUL-terminated string; accepted iff prefix `GF32` **and** contains `_RTSEC_APP_100` (observed `GF3208/GF3268_RTSEC_APP_10063`; loose regex = goodix-fp-dump's `VALID_FIRMWARE`, `check_firmware_version`) |
@@ -511,19 +518,19 @@ consecutive fprintd commands.
 
 | artifact | origin | what was taken | license |
 |---|---|---|---|
-| `goodix.c/h`, `goodixtls.c/h`, `goodix_proto.c/h`, `goodix55x4.c/h` | libfprint `drivers/goodixtls` (c) 2021 Meiler, Charette, Alireza, via TheWeirdDev/libfprint `55b4-experimental` @ `d1ca62a` | base transport, SSMs, TLS hop, protocol codecs, 55b4/55a4 skeleton | **LGPL-2.1+** (file headers) |
-| `goodix511.c/h` | upstream libfprint Goodix 511 driver (same headers) | sibling driver kept in tree; `goodix_511_psk_0` referenced by the TLS PSK length check (`goodixtls.c:61`) | LGPL-2.1+ |
+| `goodix.c/h`, `goodixtls.c/h`, `goodix_proto.c/h`, `goodix55x4.c/h` | libfprint `drivers/goodixtls` (c) 2021 Meiler, Charette, Alireza, via TheWeirdDev/libfprint `55b4-experimental` (archived) @ `d1ca62a` | base transport, SSMs, TLS hop, protocol codecs, 55b4/55a4 skeleton | **LGPL-2.1+** (file headers) |
+| `goodix511.c/h` | upstream libfprint Goodix 511 driver (same headers) | sibling driver kept in tree (`goodix_511_psk_0` in `goodixtls.h:29` is no longer referenced by `goodixtls.c` after this patch) | LGPL-2.1+ |
 | `libfprint/sigfm/` (`sigfm.cpp/hpp`, `binary.hpp`, `img-info.hpp`) | (c) 2022 Charette & England-Elbro (TheWeirdDev fork) | SIGFM matcher/serializer (sec 4.2) | LGPL-2.1+ |
-| host-side finger-poll (`frame_diff_score`, `retry_finger_poll`, `poll_attempts`) | sidevesh, TheWeirdDev/libfprint **PR #4** - credited in-source (`goodix55x4.c:63-74`) | touch-detect backstop; threshold + env override changed by us | LGPL-2.1+ |
+| host-side finger-poll (`frame_diff_score`, `retry_finger_poll`, `poll_attempts`) | sidevesh, TheWeirdDev/libfprint **PR #4** (open, unmerged) - credited in-source (`goodix55x4.c:63-74`) | touch-detect backstop; threshold + env override changed by us | LGPL-2.1+ |
 | `squash_frame_linear` | "Borrowed from the elan driver", then rewritten (interior percentile trim) | 12->8-bit contrast normalization | LGPL-2.1+ |
-| `DEVICE_CONFIG` == `goodix_55x4_config` | **goodix-fp-dump** `driver_55x4.py:30` (`DEVICE_CONFIG`) | 256-byte MCU/sensor register config blob | **MIT** (goodix-fp-dump `LICENSE`) |
-| whitebox PSK provisioning (`provision_psk.py`, `write_psk(0xbb010003, PSK_WHITE_BOX)`) | goodix-fp-dump `driver_55x4.py:63-70` + community `scripts/` | one-time NVM key write (C driver only *checks*, never writes) | MIT |
-| research helpers (`probe_psk.py`, `dump_snapshot.py` ...) | goodix-fp-dump / community repo | read-only device probes | MIT / repo scripts |
+| `DEVICE_CONFIG` == `goodix_55x4_config` | **goodix-fp-dump** `driver_55x4.py:30-38` (`DEVICE_CONFIG`) | 256-byte MCU/sensor register config blob (in `goodix55x4.h:39`) | **MIT** (goodix-fp-dump `LICENSE`) |
+| `write_psk(device)` helper & `PSK_WHITE_BOX` | **goodix-fp-dump** `driver_55x4.py:22-25,63-70` | writes whitebox PSK to slot `0xbb010003` (C driver only *checks*, never writes; `run_55a4.py` can also erase/flash firmware) | **MIT** |
+| standalone `scripts/provision_psk.py` & `scripts/research/` (`probe_psk.py`, `dump_snapshot.py`, ...) | **Hydrogell/goodix-27c6-55a4-fingerprint-linux** @ `5e9081e` | key-only NVM provisioning wrapper (calls `goodix-fp-dump`'s `write_psk(device)`) and read-only device probes | **LGPL-2.1** |
 | community protocol/technical docs | Hydrogell/goodix-27c6-55a4-fingerprint-linux | protocol facts, thresholds, knob descriptions - linked upstream at `5e9081e` | LGPL-2.1 |
 | libfprint core (`fp-*`, `fpi-*`, `fpi-usb-transfer`, `fpi-assembling`, NBIS/Bozorth3 plumbing) | libfprint upstream | base classes, GTask/GUsbDevice async, assembler | LGPL-2.1+ |
 | OpenCV (SIFT, BFMatcher) | opencv project (host package; `opencv4.pc` alias for Arch's `opencv5.pc`) | feature extract/match | Apache-2.0 |
 | OpenSSL TLS-PSK server | openssl | localhost TLS terminating the sensor's session | Apache-2.0 |
-| this patch's local fixes (`read_pending`/on-demand IN, 0xd0 reimage, LED 3-state cache, calibration guard, FDT threshold learning, percentile squash, SIGFM correctness fixes & bounds, quality gate, reassembly cap, input hardening, env/baked tunables, USB runtime-PM wake-reset, async-lifecycle robustness: TLS serve-thread join & socket deadlines, scan/activate/sleep error-path completion incl. TLS teardown on sleep failure, enroll-retry FDT-up continuation, one-shot cancellation packet draining, cancelled-transfer handling, capture-data single-ownership transfer + cleanup, allocator unification, disconnect-teardown receive-state + `session_gen` guard) | includes adaptations from Hydrogell `6209d11` (see NOTICE), recorded in `patches/libfprint-55a4-local-fixes.patch` (14 files, +2023/-303 on top of `d1ca62a`) | - | LGPL-2.1+ (same as the code it patches) |
+| this patch's local fixes (`read_pending`/on-demand IN, async USB OUT `goodix_write_next`/`goodix_write_cb` + `early_in` + client-vanish deadlock fix, 0xd0 reimage, LED 3-state cache, calibration guard, FDT threshold learning, percentile squash, SIGFM correctness fixes & bounds, quality gate, reassembly cap, input hardening, env/baked tunables, USB runtime-PM wake-reset, async-lifecycle robustness: TLS serve-thread join & socket deadlines, scan/activate/sleep error-path completion incl. TLS teardown on sleep failure, enroll-retry FDT-up continuation, one-shot cancellation packet draining, cancelled-transfer handling, capture-data single-ownership transfer + cleanup, allocator unification, disconnect-teardown receive-state + `session_gen` guard) | includes adaptations from Hydrogell `6209d11` (see NOTICE), recorded in `patches/libfprint-55a4-local-fixes.patch` (14 files, +2294/-421 on top of `d1ca62a`) | - | LGPL-2.1+ (same as the code it patches) |
 
 ---
 
@@ -586,6 +593,8 @@ Transport state lives in the abstract base's instance private,
 ```c
 typedef struct
 {
+  GoodixWrite        *write;
+  FpiUsbTransfer     *early_in;
   GoodixTlsServer    *tls_hop;
 
   GSource            *timeout;
@@ -594,6 +603,11 @@ typedef struct
 
   gboolean            ack;
   gboolean            reply;
+
+  /* One-shot drain state for a command cancelled during deactivation. */
+  guint8              drain_cmd;
+  gboolean            drain_ack;
+  gboolean            drain_reply;
 
   GoodixCmdCallback   callback;
   gpointer            user_data;
@@ -716,9 +730,16 @@ void
 goodix_receive_data (FpDevice *dev)
 {
   ...
-  if (priv->read_pending)
+  if (priv->read_pending || priv->write)
     // One IN URB at a time; the completion callback re-issues as needed.
     return;
+  if (priv->early_in)
+    {
+      g_autoptr(FpiUsbTransfer) early = g_steal_pointer (&priv->early_in);
+
+      goodix_receive_data_cb (early, dev, GSIZE_TO_POINTER (priv->session_gen), NULL);
+      return;
+    }
   priv->read_pending = TRUE;
 
   transfer = fpi_usb_transfer_new (dev);
@@ -746,12 +767,18 @@ goodix_receive_data_cb (FpiUsbTransfer *transfer, FpDevice *dev,
           g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
           g_clear_pointer (&priv->data, g_free);
           priv->length = 0;
+          goodix_clear_drain (dev);
           goodix_receive_done (dev, NULL, 0, error);
           return;
       }
       g_error_free (error);
       if (priv->ack || priv->reply)
         goodix_receive_data (dev);
+      return;
+    }
+  if (priv->write) {
+      if (priv->write->offset == priv->write->length)
+        priv->early_in = fpi_usb_transfer_ref (transfer);
       return;
     }
   goodix_receive_pack (dev, transfer->buffer, transfer->actual_length);
